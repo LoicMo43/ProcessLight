@@ -99,6 +99,9 @@ namespace ProcessLight
         private readonly ProofView proofView, shortProof;
         private readonly RadioButton tabRules, modeNormal, modeProtected, viaSteam, viaLauncher;
         private readonly CheckBox showAll, autoStart;
+        // Une page par bouton de la barre de gauche. Changer de page ne perd ni le programme choisi, ni ses cœurs pas encore enregistrés.
+        private readonly Dictionary<RadioButton, FrameworkElement> pages = new Dictionary<RadioButton, FrameworkElement>();
+        private readonly RadioButton navShort, navSettings, navUpdate;
         private readonly FrameworkElement emptyPane, detailPane, blockedCard, proofCard, coresCard, launchCard, steamPane, manualPane, launcherPane, modeBox, actionBar;
         private readonly Button save, delete, openSteam, makeShortcut, useLauncher, copyLine, restartSteam;
         private readonly FrameworkElement transferPane, importPane;
@@ -109,18 +112,19 @@ namespace ProcessLight
         // Threads courts : réglage de tout le PC, sans lien avec le programme sélectionné.
         private readonly ShortThreads shortThreads;
         private readonly Hotkeys hotkeys;
-        private readonly FrameworkElement shortPane;
-        private readonly TextBlock shortNow, shortPlan, shortStatus, shortKeysProblem;
+        private readonly FrameworkElement shortPane, shortAlert;
+        private readonly TextBlock shortPlan, shortStatus, shortKeysProblem;
         private readonly Button shortApply, shortRestore;
         private readonly CheckBox shortKeys;
         private readonly List<RadioButton> shortChoices = new List<RadioButton>();
-        private int shortPending;
+        /// <summary>Valeur choisie dans la liste et pas encore appliquée.</summary>
+        private int? shortPicked;
         private string shortMessage;
 
         private readonly Updater updater;
         private readonly FrameworkElement updatePane;
-        private readonly TextBlock updateSub, versionState, updateVersions, updateNotes, updateStatus;
-        private readonly Button openUpdate, checkUpdate, installUpdate;
+        private readonly TextBlock versionName, versionState, updateVersions, updateNotes, updateStatus;
+        private readonly Button checkUpdate, installUpdate;
         private bool checkingUpdate, installingUpdate;
         /// <summary>La nouvelle version est en place : il reste à fermer celle-ci.</summary>
         public event Action UpdateInstalled;
@@ -192,7 +196,7 @@ namespace ProcessLight
             importStatus = Find<TextBlock>("ImportStatus");
             importConfirm = Find<Button>("ImportConfirm");
             shortPane = Find<FrameworkElement>("ShortPane");
-            shortNow = Find<TextBlock>("ShortNow");
+            shortAlert = Find<FrameworkElement>("ShortAlert");
             shortPlan = Find<TextBlock>("ShortPlan");
             shortStatus = Find<TextBlock>("ShortStatus");
             shortKeys = Find<CheckBox>("ShortKeys");
@@ -200,14 +204,20 @@ namespace ProcessLight
             shortApply = Find<Button>("ShortApply");
             shortRestore = Find<Button>("ShortRestore");
             updatePane = Find<FrameworkElement>("UpdatePane");
-            updateSub = Find<TextBlock>("UpdateSub");
+            versionName = Find<TextBlock>("VersionName");
             versionState = Find<TextBlock>("VersionState");
             updateVersions = Find<TextBlock>("UpdateVersions");
             updateNotes = Find<TextBlock>("UpdateNotes");
             updateStatus = Find<TextBlock>("UpdateStatus");
-            openUpdate = Find<Button>("OpenUpdate");
             checkUpdate = Find<Button>("CheckUpdate");
             installUpdate = Find<Button>("InstallUpdate");
+            navShort = Find<RadioButton>("NavShort");
+            navSettings = Find<RadioButton>("NavSettings");
+            navUpdate = Find<RadioButton>("NavUpdate");
+            pages[Find<RadioButton>("NavCores")] = Find<FrameworkElement>("CoresPage");
+            pages[navShort] = shortPane;
+            pages[navSettings] = Find<FrameworkElement>("SettingsPane");
+            pages[navUpdate] = updatePane;
 
             var view = new ListCollectionView(rows);
             view.GroupDescriptions.Add(new PropertyGroupDescription("Group"));
@@ -316,6 +326,13 @@ namespace ProcessLight
         private void Wire()
         {
             Window.SourceInitialized += delegate { DarkTitleBar(); };
+            foreach (var page in pages)
+            {
+                RadioButton nav = page.Key;
+                nav.Checked += delegate { foreach (var p in pages) p.Value.Visibility = Show(p.Key == nav); };
+            }
+            navShort.Checked += delegate { SayShort(null, false); };
+            navUpdate.Checked += delegate { if (!installingUpdate) SayUpdate("", false); };
             search.TextChanged += delegate { searchHint.Visibility = Show(search.Text.Length == 0); RefreshList(); };
             Find<RadioButton>("TabOpen").Checked += delegate { RefreshList(); };
             tabRules.Checked += delegate { SayTransfer(null); RefreshList(); };
@@ -363,15 +380,13 @@ namespace ProcessLight
             importList.AddHandler(ToggleButton.CheckedEvent, picked);
             importList.AddHandler(ToggleButton.UncheckedEvent, picked);
 
-            Find<Button>("OpenShort").Click += delegate { OpenShortThreads(); };
-            shortApply.Click += delegate { Guard(delegate { shortThreads.Apply(shortPending); SayShort(null, false); }, SayShort); };
+            shortApply.Click += delegate { Guard(delegate { shortThreads.Apply(ShortShown); shortPicked = null; SayShort(null, false); }, SayShort); };
             shortRestore.Click += delegate { Guard(RestoreShortThreads, SayShort); };
             OnToggled(shortKeys, delegate { Guard(delegate { hotkeys.Enabled = shortKeys.IsChecked == true; }, SayShort); ShowShortThreads(); });
             // Annoncé par Windows depuis un autre thread, ou changé par un raccourci.
             shortThreads.Changed += delegate { Window.Dispatcher.BeginInvoke(new Action(ShowShortThreads)); };
-            hotkeys.Used += delegate { shortPending = shortThreads.InForce ?? shortPending; SayShort(null, false); };
+            hotkeys.Used += delegate { shortPicked = null; SayShort(null, false); };
 
-            openUpdate.Click += delegate { OpenUpdate(); };
             checkUpdate.Click += delegate { CheckUpdate(); };
             installUpdate.Click += delegate { InstallUpdate(); };
         }
@@ -860,39 +875,39 @@ namespace ProcessLight
                 text.Children.Add(new TextBlock { Text = policy.Effect, FontSize = 13, Foreground = (Brush)Window.FindResource("Muted"), TextWrapping = TextWrapping.Wrap });
                 var choice = new RadioButton { Content = text, Tag = (i + 1).ToString(), GroupName = "short", Style = (Style)Window.FindResource("Choice") };
                 AutomationProperties.SetName(choice, (i + 1) + ", " + policy.Name + ". " + policy.Effect);
-                choice.Checked += delegate { if (!filling) { shortPending = value; SayShort(null, false); } };
+                choice.Checked += delegate { if (!filling) { shortPicked = value == (shortThreads.Asked ?? shortThreads.InForce) ? (int?)null : value; SayShort(null, false); } };
                 shortChoices.Add(choice);
                 panel.Children.Add(choice);
             }
         }
 
-        public void OpenShortThreads()
-        {
-            if (importPane.Visibility == Visibility.Visible) CloseImport();
-            selected = null;
-            RefreshList();
-            shortPending = shortThreads.Asked ?? shortThreads.InForce ?? ShortThreads.Policies.Count - 1;
-            shortMessage = null;
-            ShowPane(shortPane);
-            ShowShortThreads();
-        }
+        public void OpenShortThreads() { navShort.IsChecked = true; }
+
+        /// <summary>Valeur cochée dans la liste : le choix en cours, sinon ce qui est demandé, sinon ce que Windows utilise.</summary>
+        private int ShortShown { get { return shortPicked ?? shortThreads.Asked ?? shortThreads.InForce ?? ShortThreads.Policies.Count - 1; } }
 
         private void RestoreShortThreads()
         {
             shortThreads.Restore();
-            shortPending = shortThreads.InForce ?? shortPending;
+            shortPicked = null;
             SayShort("Valeur d'origine remise.", false);
         }
 
         private void ShowShortThreads()
         {
             int? asked = shortThreads.Asked, inForce = shortThreads.InForce;
-            shortNow.Text = !shortThreads.Supported ? "Absent de ce Windows" : inForce.HasValue ? ShortThreads.NameOf(inForce.Value) : "–";
+            Proof proof = Proof.OfShortThreads(shortThreads);
+            string now = !shortThreads.Supported ? "Absent de ce Windows" : inForce.HasValue ? ShortThreads.NameOf(inForce.Value) : null;
+            bool alert = shortThreads.Supported && proof.Verdict == Verdict.Problem;
+            shortAlert.Visibility = Show(alert); // visible depuis toutes les pages
+            navShort.ToolTip = now == null ? null : alert ? now + "  ·  " + proof.Word : now;
+            AutomationProperties.SetHelpText(navShort, navShort.ToolTip as string ?? "");
             if (shortPane.Visibility != Visibility.Visible) return;
 
             shortPlan.Text = "Tout le PC  ·  Mode d'alimentation « " + shortThreads.PlanName + " »";
-            shortProof.Show(asked.HasValue ? ShortThreads.NameOf(asked.Value) : "Rien", "", Proof.OfShortThreads(shortThreads));
-            for (int i = 0; i < shortChoices.Count; i++) { SetChecked(shortChoices[i], i == shortPending); shortChoices[i].IsEnabled = shortThreads.Supported; }
+            shortProof.Show(asked.HasValue ? ShortThreads.NameOf(asked.Value) : "Rien", "", proof);
+            int shown = ShortShown;
+            for (int i = 0; i < shortChoices.Count; i++) { SetChecked(shortChoices[i], i == shown); shortChoices[i].IsEnabled = shortThreads.Supported; }
 
             shortKeys.IsEnabled = shortThreads.Supported;
             SetChecked(shortKeys, hotkeys.Enabled);
@@ -901,7 +916,7 @@ namespace ProcessLight
             shortKeysProblem.Text = problem ?? "";
             shortKeysProblem.Visibility = Show(problem != null);
 
-            bool dirty = shortPending != inForce || (asked.HasValue && shortPending != asked);
+            bool dirty = shown != inForce || (asked.HasValue && shown != asked);
             shortApply.IsEnabled = shortThreads.Supported && dirty;
             shortRestore.Visibility = Show(shortThreads.CanRestore);
             if (shortMessage != null) return;
@@ -935,28 +950,24 @@ namespace ProcessLight
 
         public void OpenUpdate()
         {
-            if (updater.Available == null) return;
-            if (importPane.Visibility == Visibility.Visible) CloseImport();
-            selected = null;
-            RefreshList();
-            SayUpdate("", false);
-            ShowPane(updatePane);
-            ShowUpdate();
+            if (updater.Available != null) navUpdate.IsChecked = true;
         }
 
         private void ShowUpdate()
         {
             Release release = updater.Available;
-            openUpdate.Visibility = Show(release != null);
+            navUpdate.Visibility = Show(release != null);
             checkUpdate.Visibility = Show(updater.Enabled);
             checkUpdate.IsEnabled = !checkingUpdate && !installingUpdate;
-            versionState.Text = "Version " + updater.Current + (!updater.Enabled ? "" : checkingUpdate ? "  ·  Recherche…" : updater.LastError != null ? "  ·  " + updater.LastError : release != null ? "" : "  ·  À jour");
+            versionName.Text = "Version " + updater.Current;
+            versionState.Visibility = Show(updater.Enabled);
+            versionState.Text = checkingUpdate ? "Recherche…" : updater.LastError ?? (release != null ? "Version " + release.Name + " disponible" : "À jour");
             if (release == null)
             {
-                if (updatePane.Visibility == Visibility.Visible) ShowPane(emptyPane); // version retirée entre-temps
+                if (navUpdate.IsChecked == true) navSettings.IsChecked = true; // version retirée entre-temps
                 return;
             }
-            updateSub.Text = "Version " + release.Name;
+            navUpdate.ToolTip = "Version " + release.Name;
             updateVersions.Text = "Version " + release.Name + "  ·  Tu as la " + updater.Current;
             updateNotes.Text = release.Notes.Length > 0 ? release.Notes : "Rien n'est précisé pour cette version.";
             installUpdate.IsEnabled = !installingUpdate;
@@ -988,9 +999,10 @@ namespace ProcessLight
 
         // ---- Divers ----
 
+        /// <summary>Partie droite de la page « Cœurs ».</summary>
         private void ShowPane(FrameworkElement pane)
         {
-            foreach (FrameworkElement p in new[] { emptyPane, detailPane, importPane, shortPane, updatePane }) p.Visibility = Show(p == pane);
+            foreach (FrameworkElement p in new[] { emptyPane, detailPane, importPane }) p.Visibility = Show(p == pane);
         }
 
         private static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }

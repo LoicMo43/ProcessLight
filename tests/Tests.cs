@@ -1442,6 +1442,52 @@ namespace ProcessLight.Tests
             KillAll("ProcessLight");
         }
 
+        // ---- Pages ----
+
+        private static T Part<T>(MainWindow ui, string name) where T : class { return (T)ui.Window.FindName(name); }
+        private static void Press(Button button) { button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); }
+        private static void Settle(MainWindow ui) { ui.Window.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); }
+
+        private static void Test_changer_de_page_garde_le_programme_et_les_choix_en_cours()
+        {
+            Topology t = X3D();
+            var store = new RuleStore(Path.Combine(work, "pages"), t);
+            var power = new FakePower();
+            ShortThreads shortThreads = Short("pages", power);
+            var link = new SteamLink(store, work, FakeSteam("steam-pages", Config), () => true, id => true);
+            var ui = new MainWindow(store, new Engine(store, t), t, link, shortThreads, new Hotkeys(shortThreads), new Updater(Path.Combine(work, "ProcessLight.exe"), new Version(1, 0), null));
+            var programs = new List<ProgramEntry> { new ProgramEntry { Exe = "Discord.exe", Title = "Discord", Count = 1, HasWindow = true, Masks = new List<ulong> { t.All } } };
+            ui.Update(programs);
+            ui.Select("Discord.exe");
+            Press(Part<WrapPanel>(ui, "Presets").Children.OfType<Button>().Single(b => (string)b.Content == "Sans cœur 0"));
+
+            // La liste se relit sans cesse : elle ne doit pas ramener de force à la page des cœurs.
+            ui.OpenShortThreads();
+            ui.Update(programs);
+            Equal(Visibility.Visible, Part<Grid>(ui, "ShortPane").Visibility); Equal(Visibility.Collapsed, Part<Grid>(ui, "CoresPage").Visibility);
+            RadioButton first = Part<StackPanel>(ui, "ShortChoices").Children.OfType<RadioButton>().First();
+            first.IsChecked = true;
+
+            Part<RadioButton>(ui, "NavCores").IsChecked = true;
+            ui.Update(programs);
+            Equal(Visibility.Visible, Part<Grid>(ui, "CoresPage").Visibility); Equal(Visibility.Collapsed, Part<Grid>(ui, "ShortPane").Visibility);
+            Equal("Discord", Part<TextBlock>(ui, "DTitle").Text); Equal("14 threads sur 16", Part<TextBlock>(ui, "CoresCount").Text);
+            Equal(0, store.All().Count); // gardé à l'écran, pas enregistré
+
+            ui.OpenShortThreads();
+            Equal(true, first.IsChecked == true); Equal("Choix non appliqué", Part<TextBlock>(ui, "ShortStatus").Text);
+            Equal("5 4", string.Join(" ", power.Plans[FakePower.Balanced]));
+            Press(Part<Button>(ui, "ShortApply")); Settle(ui);
+            Equal("0 0", string.Join(" ", power.Plans[FakePower.Balanced])); Equal(false, Part<Button>(ui, "ShortApply").IsEnabled);
+
+            // Changé par un autre outil pendant qu'on est ailleurs : le point rouge le signale depuis n'importe quelle page.
+            Part<RadioButton>(ui, "NavSettings").IsChecked = true;
+            Equal(Visibility.Collapsed, Part<FrameworkElement>(ui, "ShortAlert").Visibility);
+            power.Write(FakePower.Balanced, 3, 3); Settle(ui);
+            Equal(Visibility.Visible, Part<FrameworkElement>(ui, "ShortAlert").Visibility);
+            ui.Window.Close();
+        }
+
         // ---- Aperçu de l'interface ----
 
         private static void Preview(string folder)
@@ -1487,7 +1533,7 @@ namespace ProcessLight.Tests
             store.Save(new Rule { Exe = "EscapeFromTarkov.exe", Title = "Escape from Tarkov", Protected = true, MaskValue = t.WithoutCore0, Launcher = "bsg" });
             ui.Select("EscapeFromTarkov.exe"); ui.Update(programs); Capture(ui, folder, "4-jeu-launcher-ferme");
             ui.Select("steam.exe"); ui.Update(programs); Capture(ui, folder, "5-launcher");
-            ((RadioButton)ui.Window.FindName("TabRules")).IsChecked = true; Capture(ui, folder, "7-regles");
+            Part<RadioButton>(ui, "TabRules").IsChecked = true; Capture(ui, folder, "7-regles");
             string laptop = Path.Combine(work, "Règles du portable.json");
             RuleFile.Export(laptop, new[]
             {
@@ -1502,18 +1548,22 @@ namespace ProcessLight.Tests
             ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight;
             Capture(ui, folder, "8-import-petite-fenetre");
             ui.Select("cs2.exe"); ui.Update(programs); Capture(ui, folder, "6-petite-fenetre");
+            Part<RadioButton>(ui, "TabOpen").IsChecked = true; Capture(ui, folder, "6-petite-fenetre-ouverts");
             ui.OpenShortThreads(); Capture(ui, folder, "9-threads-courts-petite-fenetre");
-            ui.Window.Width = 1060; ui.Window.Height = 1000;
+            ui.Window.Width = 1060; ui.Window.Height = 720;
             Capture(ui, folder, "9-threads-courts");
             ((StackPanel)ui.Window.FindName("ShortChoices")).Children.OfType<RadioButton>().First().IsChecked = true; Capture(ui, folder, "9-threads-courts-choix");
             shortThreads.Apply(0); Capture(ui, folder, "9-threads-courts-applique");
             power.Current = FakePower.High; ui.Update(programs); Capture(ui, folder, "9-threads-courts-autre-mode");
-            ui.Window.Height = 720;
+            ui.Window.Width = 1900; ui.Window.Height = 1000; Capture(ui, folder, "9-threads-courts-grande-fenetre");
+            Part<RadioButton>(ui, "NavCores").IsChecked = true; Capture(ui, folder, "6-grande-fenetre");
+            ui.Window.Width = 1060; ui.Window.Height = 720;
+            Part<RadioButton>(ui, "NavSettings").IsChecked = true; Capture(ui, folder, "11-reglages");
             updater.Check(); ui.CheckUpdate(); Capture(ui, folder, "10-mise-a-jour-trouvee");
+            Part<RadioButton>(ui, "NavCores").IsChecked = true; Capture(ui, folder, "10-mise-a-jour-trouvee-coeurs");
             ui.OpenUpdate(); Capture(ui, folder, "10-mise-a-jour");
             hub.File = new byte[3];
-            var install = (Button)ui.Window.FindName("InstallUpdate");
-            install.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Press(Part<Button>(ui, "InstallUpdate"));
             var frame = new DispatcherFrame();
             var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
             wait.Tick += delegate { frame.Continue = false; wait.Stop(); };
@@ -1536,7 +1586,7 @@ namespace ProcessLight.Tests
             {
                 var area = new Rect(0, 0, content.ActualWidth, content.ActualHeight);
                 dc.DrawRectangle(ui.Window.Background, null, area);
-                dc.DrawRectangle(new VisualBrush(content), null, area);
+                dc.DrawRectangle(new VisualBrush(content) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = area }, null, area); // sans cadre imposé, l'image est étirée
             }
             bitmap.Render(visual);
             var png = new PngBitmapEncoder();

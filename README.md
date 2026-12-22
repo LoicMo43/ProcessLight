@@ -6,6 +6,14 @@ Télécharge `ProcessLight.exe` dans la [dernière version publiée](https://git
 
 ## Utilisation
 
+La barre de gauche sépare ce qui vaut pour un programme de ce qui vaut pour tout le PC :
+
+- **Cœurs, par programme :** la liste des programmes et leurs règles.
+- **Threads courts, tout le PC :** un seul réglage de Windows, pour tous les programmes. Un point rouge le signale si Windows n'utilise plus la valeur demandée.
+- **Réglages :** démarrage avec Windows et version de ProcessLight.
+
+Tu peux passer de l'une à l'autre sans perdre le programme choisi ni un choix pas encore enregistré.
+
 1. Ouvre ProcessLight et lance ton jeu. Il apparaît en haut de la liste.
 2. Choisis ses cœurs, puis **Enregistrer**.
 3. Pour un jeu Steam, ProcessLight règle Steam tout seul. La première fois, Steam doit être fermé : clique sur **Redémarrer Steam maintenant**, ou ferme-le quand tu veux et ProcessLight le fera à ce moment-là.
@@ -17,7 +25,7 @@ Si ProcessLight ne peut pas régler un jeu tout seul, il affiche la ligne à col
 
 **Autres launchers (BSG, Epic, EA, Ubisoft, Battle.net, GOG, Rockstar) :** ProcessLight règle le launcher dès qu'il s'ouvre, et le jeu hérite de ses cœurs.
 
-- ProcessLight doit tourner près de l'horloge quand tu ouvres le launcher et que tu lances le jeu : active « Démarrer avec Windows ».
+- ProcessLight doit tourner près de l'horloge quand tu ouvres le launcher et que tu lances le jeu : active « Démarrer avec Windows, sans fenêtre » dans **Réglages**.
 - Le launcher peut se fermer dès que le jeu démarre : le jeu garde les cœurs reçus.
 - Un launcher n'a qu'un réglage à la fois. Si deux jeux du même launcher ont des cœurs différents, choisis le jeu et clique sur « Régler le launcher pour ce jeu » avant de le lancer.
 - Les autres jeux lancés depuis ce launcher auront aussi ces cœurs.
@@ -28,10 +36,10 @@ Si ProcessLight ne peut pas régler un jeu tout seul, il affiche la ligne à col
 
 ## Threads courts, pour tout le PC
 
-En bas à gauche, **Threads courts** ouvre un réglage caché de Windows (`SHORTSCHEDPOLICY`) : sur quels cœurs vont les threads qui ne tournent que très peu de temps. Il vaut pour tous les programmes à la fois, et ProcessLight n'en ouvre aucun pour l'appliquer.
+Dans la barre de gauche, **Threads courts** ouvre un réglage caché de Windows (`SHORTSCHEDPOLICY`) : sur quels cœurs vont les threads qui ne tournent que très peu de temps. Il vaut pour tous les programmes à la fois, et ProcessLight n'en ouvre aucun pour l'appliquer.
 
 1. Choisis une des six valeurs, puis **Appliquer**. L'effet est immédiat, sans redémarrage.
-2. Pour comparer en jeu, active **Comparer en jeu avec Alt+V et Alt+X**. Alt+V alterne entre « Tous les processeurs », « Processeurs performants » et « Préférer les processeurs performants ». Alt+X parcourt les six valeurs. Le nombre de bips donne le numéro choisi, et un bip long et grave signale un refus de Windows.
+2. Pour comparer en jeu, active **Comparer en jeu**. Alt+V alterne entre « Tous les processeurs », « Processeurs performants » et « Préférer les processeurs performants ». Alt+X parcourt les six valeurs. Le nombre de bips donne le numéro choisi, et un bip long et grave signale un refus de Windows.
 3. **Remettre l'origine** rend à chaque mode d'alimentation les valeurs qu'il avait avant ProcessLight, sur secteur et sur batterie.
 
 - **Constaté** est la valeur que Windows annonce en vigueur, pas celle que ProcessLight vient d'écrire.
@@ -42,7 +50,7 @@ En bas à gauche, **Threads courts** ouvre un réglage caché de Windows (`SHORT
 
 ## Importer et exporter ses règles
 
-Dans l'onglet **Règles**, **Exporter…** enregistre toutes tes règles dans un fichier, pour les garder, les passer sur un autre PC ou les partager. **Importer…** montre d'abord ce que contient un fichier, règle par règle : rien ne change avant que tu cliques sur **Importer**. Tes autres règles restent en place.
+Dans **Cœurs**, onglet **Règles**, **Exporter…** enregistre toutes tes règles dans un fichier, pour les garder, les passer sur un autre PC ou les partager. **Importer…** montre d'abord ce que contient un fichier, règle par règle : rien ne change avant que tu cliques sur **Importer**. Tes autres règles restent en place.
 
 - **Autre processeur :** « Tous », « Sans cœur 0 », « Sans SMT » et « Sans SMT ni cœur 0 » sont adaptés à celui du PC. Des cœurs choisis un par un ne peuvent pas l'être : la règle arrive suspendue, et tu choisis ses cœurs.
 - **Décochées d'office :** les règles qui demandent une décision, par exemple un jeu protégé ici mais présenté comme une simple appli dans le fichier.
@@ -53,7 +61,7 @@ Dans l'onglet **Règles**, **Exporter…** enregistre toutes tes règles dans un
 
 Quand une nouvelle version est publiée, **Mise à jour disponible** apparaît en bas à gauche, et dans le menu de l'icône près de l'horloge. Clique dessus pour lire ce qui change, puis sur **Installer et redémarrer**. Tes règles restent en place, et un jeu déjà lancé garde ses cœurs.
 
-- ProcessLight cherche au démarrage, puis toutes les 10 minutes si sa fenêtre est ouverte, toutes les 6 heures sinon. **Vérifier**, en bas à gauche, cherche tout de suite.
+- ProcessLight cherche au démarrage, puis toutes les 10 minutes si sa fenêtre est ouverte, toutes les 6 heures sinon. **Chercher une mise à jour**, dans **Réglages**, cherche tout de suite.
 - Rien n'est téléchargé avant que tu cliques sur **Installer et redémarrer**.
 - Il refuse un fichier dont l'empreinte n'est pas celle annoncée par GitHub, ou qui n'est pas la version annoncée. L'ancienne version reste alors en place.
 - Si Windows refuse d'ouvrir la nouvelle version, l'ancienne reprend sa place toute seule.
@@ -108,7 +116,7 @@ Et un réglage bien appliqué n'est pas forcément un gain : compare les FPS et 
 
 1. Ferme Steam, puis supprime chaque règle de jeu dans ProcessLight : il remet les options de lancement d'avant. Si tu as collé une ligne à la main dans un jeu que ProcessLight ne sait pas régler, efface-la toi-même.
 2. Si tu as changé les threads courts, clique sur **Remettre l'origine** dans leur page : ce réglage reste dans Windows même sans ProcessLight.
-3. Désactive « Démarrer avec Windows » dans ProcessLight, puis quitte-le depuis l'icône près de l'horloge.
+3. Désactive « Démarrer avec Windows, sans fenêtre » dans **Réglages**, puis quitte-le depuis l'icône près de l'horloge.
 4. Supprime `ProcessLight.exe` et le dossier `%APPDATA%\ProcessLight`.
 
 Supprimer seulement une règle est sans risque, même si Steam est ouvert : le jeu démarre alors avec tous ses cœurs.
