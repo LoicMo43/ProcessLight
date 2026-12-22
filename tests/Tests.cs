@@ -114,6 +114,17 @@ namespace ProcessLight.Tests
                 Equal(Kind.Protected, KindOf(Proc(9, 1, exe), false, new Rule { Exe = exe, Protected = false }));
         }
 
+        private static void Test_noms_de_programmes_bien_ecrits()
+        {
+            Equal("Discord", Catalog.TitleFor("discord.exe")); Equal("Invite de commandes", Catalog.TitleFor("CMD.EXE")); Equal("Elden Ring", Catalog.TitleFor("eldenring.exe"));
+            // Un nom mal écrit, enregistré par une ancienne version, est corrigé à la relecture ; les autres restent tels quels.
+            RuleStore s = Store("noms");
+            s.Save(new Rule { Exe = "obs64.exe", Title = "Obs64", MaskValue = 1 });
+            s.Save(new Rule { Exe = "jeu.exe", Title = "Mon Jeu", MaskValue = 1 });
+            RuleStore again = Store("noms");
+            Equal("OBS Studio", again.Get("obs64.exe").Title); Equal("Mon Jeu", again.Get("jeu.exe").Title);
+        }
+
         private static void Test_anticheats_et_Windows_intouchables()
         {
             foreach (string exe in new[] { "EasyAntiCheat_EOS.exe", "BEService_x64.exe", "EscapeFromTarkov_BE.exe", "faceitclient.exe", "vgc.exe", "csrss.exe", "dwm.exe" })
@@ -602,7 +613,7 @@ namespace ProcessLight.Tests
 
             // Enregistrer ne prouve rien, même avec Steam réglé.
             Equal(Verdict.Waiting, Check(s, t, game).Verdict);
-            Equal("rien", Check(s, t, game).Seen);
+            Equal("Rien", Check(s, t, game).Seen);
             game.Count = 1; game.Started = DateTime.Now;
             Equal(Verdict.Waiting, Check(s, t, game).Verdict);
 
@@ -613,7 +624,7 @@ namespace ProcessLight.Tests
             Equal("2 à 15", Check(s, t, game).Seen);
             game.Started = launch.AddHours(-1); // la partie ouverte n'est pas celle qui a été notée
             Equal(Verdict.Waiting, Check(s, t, game).Verdict);
-            Equal("rien", Check(s, t, game).Seen);
+            Equal("Rien", Check(s, t, game).Seen);
             game.Count = 0;
             Equal(Verdict.Same, Check(s, t, game).Verdict);
             Equal(Verdict.Same, Check(s, t, game, null, SteamLinkState.Manual).Verdict); // ligne collée à la main
@@ -659,9 +670,9 @@ namespace ProcessLight.Tests
             Equal("0 à 7", Check(s, t, game, new LauncherStatus()).Seen);
             s.NoteHeritage("jeu.exe", 0xFFFC, game.Started);
             Equal(Verdict.Same, Check(s, t, game, new LauncherStatus()).Verdict);
-            Equal("rien", Check(s, t, game, new LauncherStatus { GameFromElsewhere = true }).Seen); // une autre copie du jeu, sans preuve
+            Equal("Rien", Check(s, t, game, new LauncherStatus { GameFromElsewhere = true }).Seen); // une autre copie du jeu, sans preuve
             game.Started = game.Started.AddMilliseconds(20); // autre partie, relancée aussitôt : l'ancienne note ne compte plus
-            Equal("rien", Check(s, t, game, new LauncherStatus()).Seen);
+            Equal("Rien", Check(s, t, game, new LauncherStatus()).Seen);
             s.Save(new Rule { Exe = "jeu.exe", Title = "Jeu", Protected = true, MaskValue = 0xFFFC, Launcher = "epic" });
             True(s.LastTrace(s.Get("jeu.exe")) == null, "note effacée quand on change de launcher");
             s.Save(new Rule { Exe = "jeu.exe", Title = "Jeu", Protected = true, MaskValue = 0xFFFC, Launcher = "bsg" });
@@ -1010,7 +1021,7 @@ namespace ProcessLight.Tests
             Fake("jeuchaine.exe", "--dormir 20");
             seen = engine.Tick().Single(e => e.Exe == "jeuchaine.exe");
             Equal("En attente", Check(s, t, seen, engine.LauncherOf(seen.Exe)).Word);
-            Equal("rien", Check(s, t, seen, engine.LauncherOf(seen.Exe)).Seen);
+            Equal("Rien", Check(s, t, seen, engine.LauncherOf(seen.Exe)).Seen);
             KillAll("jeuchaine");
         }
 
@@ -1154,7 +1165,7 @@ namespace ProcessLight.Tests
             Equal("Différent", Proof.OfShortThreads(s).Word);
             True(Proof.OfShortThreads(s).Next.Replace('\u00A0', ' ').Contains("« Utilisation normale », le mode actif est « Performances élevées »"), Proof.OfShortThreads(s).Next);
             power.Silent = true; // écrit mais jamais annoncé : aucune preuve
-            Equal(Verdict.Waiting, Proof.OfShortThreads(s).Verdict); Equal("rien", Proof.OfShortThreads(s).Seen);
+            Equal(Verdict.Waiting, Proof.OfShortThreads(s).Verdict); Equal("Rien", Proof.OfShortThreads(s).Seen);
             power.Known = false;
             Equal("Absent", Proof.OfShortThreads(s).Word);
         }
@@ -1344,11 +1355,11 @@ namespace ProcessLight.Tests
                 foreach (string json in new[] { "", "null", "[]", "{}", "12", "<html>", "{\"tag_name\":\"demain\"}", "{\"tag_name\":\"v3.0.0\"}", "{\"tag_name\":\"v3.0.0\",\"assets\":[null,{\"name\":\"ProcessLight.exe\"}]}", new string('[', 5000) })
                 {
                     hub.Json = json; u.Check();
-                    Equal("réponse de GitHub illisible", u.LastError);
+                    Equal("Réponse de GitHub illisible", u.LastError);
                     Equal("2.0.0", u.Available.Name); // ce qui était trouvé reste proposé
                 }
                 hub.Json = new string(' ', 2000000); u.Check(); True(u.LastError != null, "réponse démesurée refusée");
-                hub.Json = "{}"; hub.Status = 404; u.Check(); Equal("aucune version publiée", u.LastError);
+                hub.Json = "{}"; hub.Status = 404; u.Check(); Equal("Aucune version publiée", u.LastError);
                 hub.Status = 403; u.Check(); Equal("GitHub injoignable", u.LastError);
             }
             var off = new Updater(program, new Version(1, 0), dead);

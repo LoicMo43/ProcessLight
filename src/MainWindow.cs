@@ -448,7 +448,7 @@ namespace ProcessLight
             var row = new Row(e.Exe, e.Kind == Kind.Protected ? "Jeux" : "Programmes") { Entry = e, HasRule = rule != null };
             row.Title = e.Title;
             row.Sub = rule != null ? topology.Describe(rule.MaskValue) : e.Exe + (e.Count > 1 ? "  ×" + e.Count : "");
-            row.Cpu = e.Count == 0 ? "fermé" : e.Cpu >= 0.5 ? Math.Round(e.Cpu) + " %" : "";
+            row.Cpu = e.Count == 0 ? "Fermé" : e.Cpu >= 0.5 ? Math.Round(e.Cpu) + " %" : "";
             return row;
         }
 
@@ -528,7 +528,7 @@ namespace ProcessLight
 
             ShowPane(detailPane);
             dTitle.Text = current.Title;
-            dExe.Text = current.Exe + (current.Count == 0 ? "  ·  fermé" : current.Count > 1 ? "  ·  " + current.Count + " processus" : "");
+            dExe.Text = current.Exe + (current.Count == 0 ? "  ·  Fermé" : current.Count > 1 ? "  ·  " + current.Count + " processus" : "");
 
             modeBox.Visibility = Show(!blocked);
             modeNormal.IsEnabled = !current.Locked;
@@ -584,7 +584,7 @@ namespace ProcessLight
             Proof proof = Proof.Of(rule, current, store.LastTrace(rule), engine.LauncherOf(selected), steam, topology);
             ulong wanted = store.Outdated(rule) ? rule.MaskValue : topology.Clamp(rule.MaskValue);
             string preset = topology.Describe(wanted);
-            proofView.Show(Topology.List(wanted), presets.Any(p => p.Value == wanted) ? char.ToLower(preset[0]) + preset.Substring(1) : "", proof);
+            proofView.Show(Topology.List(wanted), presets.Any(p => p.Value == wanted) ? preset : "", proof);
         }
 
         /// <summary>Les lignes « Demandé » et « Constaté », communes aux programmes et aux threads courts.</summary>
@@ -792,7 +792,7 @@ namespace ProcessLight
             importing = file.Plan(store, topology, exe => entries.Any(e => e.Kind == Kind.Protected && Same(e.Exe, exe)));
             Topology origin = file.Origin;
             int there = origin == null ? 0 : Topology.CountBits(origin.All), here = Topology.CountBits(topology.All);
-            importSource.Text = Path.GetFileName(path) + (there == 0 || there == here ? "" : "  ·  fait sur un processeur à " + there + " threads, celui-ci en a " + here);
+            importSource.Text = Path.GetFileName(path) + (there == 0 || there == here ? "" : "  ·  Fait sur un processeur à " + there + " threads, celui-ci en a " + here);
             importList.ItemsSource = importing;
             SayTransfer(null);
 
@@ -887,11 +887,11 @@ namespace ProcessLight
         private void ShowShortThreads()
         {
             int? asked = shortThreads.Asked, inForce = shortThreads.InForce;
-            shortNow.Text = !shortThreads.Supported ? "absent de ce Windows" : inForce.HasValue ? ShortThreads.NameOf(inForce.Value) : "–";
+            shortNow.Text = !shortThreads.Supported ? "Absent de ce Windows" : inForce.HasValue ? ShortThreads.NameOf(inForce.Value) : "–";
             if (shortPane.Visibility != Visibility.Visible) return;
 
-            shortPlan.Text = "Tout le PC  ·  mode d'alimentation « " + shortThreads.PlanName + " »";
-            shortProof.Show(asked.HasValue ? ShortThreads.NameOf(asked.Value) : "rien", "", Proof.OfShortThreads(shortThreads));
+            shortPlan.Text = "Tout le PC  ·  Mode d'alimentation « " + shortThreads.PlanName + " »";
+            shortProof.Show(asked.HasValue ? ShortThreads.NameOf(asked.Value) : "Rien", "", Proof.OfShortThreads(shortThreads));
             for (int i = 0; i < shortChoices.Count; i++) { SetChecked(shortChoices[i], i == shortPending); shortChoices[i].IsEnabled = shortThreads.Supported; }
 
             shortKeys.IsEnabled = shortThreads.Supported;
@@ -950,14 +950,14 @@ namespace ProcessLight
             openUpdate.Visibility = Show(release != null);
             checkUpdate.Visibility = Show(updater.Enabled);
             checkUpdate.IsEnabled = !checkingUpdate && !installingUpdate;
-            versionState.Text = "Version " + updater.Current + (!updater.Enabled ? "" : checkingUpdate ? "  ·  recherche…" : updater.LastError != null ? "  ·  " + updater.LastError : release != null ? "" : "  ·  à jour");
+            versionState.Text = "Version " + updater.Current + (!updater.Enabled ? "" : checkingUpdate ? "  ·  Recherche…" : updater.LastError != null ? "  ·  " + updater.LastError : release != null ? "" : "  ·  À jour");
             if (release == null)
             {
                 if (updatePane.Visibility == Visibility.Visible) ShowPane(emptyPane); // version retirée entre-temps
                 return;
             }
             updateSub.Text = "Version " + release.Name;
-            updateVersions.Text = "Version " + release.Name + "  ·  tu as la " + updater.Current;
+            updateVersions.Text = "Version " + release.Name + "  ·  Tu as la " + updater.Current;
             updateNotes.Text = release.Notes.Length > 0 ? release.Notes : "Rien n'est précisé pour cette version.";
             installUpdate.IsEnabled = !installingUpdate;
         }

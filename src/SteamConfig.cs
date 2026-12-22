@@ -67,7 +67,7 @@ namespace ProcessLight
                 App app;
                 if (!apps.TryGetValue(change.Key, out app))
                 {
-                    if (appsBody < 0) throw new FormatException("Section des jeux introuvable dans la configuration de Steam.");
+                    if (appsBody < 0) throw new FormatException("section des jeux introuvable dans la configuration de Steam.");
                     edits.Add(Tuple.Create(appsBody, 0, newline + appTabs + "\"" + change.Key + "\"" + newline + appTabs + "{" + entry + newline + appTabs + "}"));
                 }
                 else if (app.ValueStart < 0) edits.Add(Tuple.Create(app.BodyStart, 0, entry));
@@ -83,7 +83,7 @@ namespace ProcessLight
             {
                 string expected;
                 if (!changes.TryGetValue(id, out expected)) expected = Get(id);
-                if (!check.Has(id) || check.Get(id) != expected) throw new FormatException("La configuration de Steam n'a pas pu être modifiée sans risque.");
+                if (!check.Has(id) || check.Get(id) != expected) throw new FormatException("la configuration de Steam n'a pas pu être modifiée sans risque.");
             }
             return updated;
         }
@@ -161,7 +161,7 @@ namespace ProcessLight
             return true;
         }
 
-        private static FormatException Broken() { return new FormatException("La configuration de Steam est incomplète ou illisible."); }
+        private static FormatException Broken() { return new FormatException("la configuration de Steam est incomplète ou illisible."); }
     }
 
     public enum SteamLinkState

@@ -88,10 +88,10 @@ namespace ProcessLight
             catch (WebException e)
             {
                 var response = e.Response as HttpWebResponse;
-                LastError = response != null && response.StatusCode == HttpStatusCode.NotFound ? "aucune version publiée" : "GitHub injoignable";
+                LastError = response != null && response.StatusCode == HttpStatusCode.NotFound ? "Aucune version publiée" : "GitHub injoignable";
             }
             catch (IOException) { LastError = "GitHub injoignable"; }
-            catch (FormatException) { LastError = "réponse de GitHub illisible"; }
+            catch (FormatException) { LastError = "Réponse de GitHub illisible"; }
         }
 
         // Noms choisis par GitHub.

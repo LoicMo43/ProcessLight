@@ -54,8 +54,8 @@ namespace ProcessLight
             new KnownGame("EscapeFromTarkovArena", "Tarkov Arena", 0, "bsg"),
             new KnownGame("EscapeFromTarkov", "Escape from Tarkov", 3932890, "bsg"),
             new KnownGame("PioneerGame*", "ARC Raiders", 1808500),
-            new KnownGame("Discovery*", "THE FINALS", 2073850),
-            new KnownGame("VALORANT*", "VALORANT", 0, "riot"),
+            new KnownGame("Discovery*", "The Finals", 2073850),
+            new KnownGame("VALORANT*", "Valorant", 0, "riot"),
             new KnownGame("League of Legends", "League of Legends", 0, "riot"),
             new KnownGame("FortniteClient*", "Fortnite", 0, "epic"),
             new KnownGame("r5apex*", "Apex Legends", 1172470, "ea"),
@@ -64,10 +64,20 @@ namespace ProcessLight
             new KnownGame("RainbowSix*", "Rainbow Six Siege", 359550, "ubisoft"),
             new KnownGame("DayZ*", "DayZ", 221100),
             new KnownGame("destiny2", "Destiny 2", 1085660),
-            new KnownGame("eldenring", "ELDEN RING", 1245620),
+            new KnownGame("eldenring", "Elden Ring", 1245620),
             new KnownGame("cod", "Call of Duty", 0, "battlenet"),
             new KnownGame("bf6", "Battlefield 6", 0, "ea"),
             new KnownGame("Overwatch", "Overwatch", 0, "battlenet")
+        };
+
+        /// <summary>Noms que le fichier .exe écrit mal : « obs64 » donnerait « Obs64 ». Ne sert qu'à l'affichage.</summary>
+        private static readonly Dictionary<string, string> Titles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "cmd", "Invite de commandes" }, { "powershell", "PowerShell" }, { "pwsh", "PowerShell" }, { "wsl", "WSL" },
+            { "msedge", "Microsoft Edge" }, { "msedgewebview2", "Microsoft Edge WebView2" }, { "devenv", "Visual Studio" },
+            { "obs64", "OBS Studio" }, { "obs32", "OBS Studio" }, { "vlc", "VLC" }, { "iCUE", "iCUE" }, { "qbittorrent", "qBittorrent" },
+            { "ts3client_win64", "TeamSpeak 3" }, { "zerotier-one_x64", "ZeroTier" }, { "steamwebhelper", "Steam WebHelper" },
+            { "BsgLauncher", "BSG Launcher" }, { "upc", "Ubisoft Connect" }
         };
 
         private static readonly string[] AntiCheats =
@@ -113,11 +123,14 @@ namespace ProcessLight
             return exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe.Substring(0, exe.Length - 4) : exe;
         }
 
-        public static string TitleFor(string exe)
+        /// <param name="saved">Nom déjà enregistré, ou null. Celui de nos listes passe avant : une ancienne version a pu mal l'écrire.</param>
+        public static string TitleFor(string exe, string saved = null)
         {
             KnownGame game = FindGame(exe);
             if (game != null) return game.Title;
-            string name = BaseName(exe);
+            string name = BaseName(exe), title;
+            if (Titles.TryGetValue(name, out title)) return title;
+            if (!string.IsNullOrWhiteSpace(saved)) return saved;
             return name.Length == 0 ? exe : char.ToUpper(name[0]) + name.Substring(1);
         }
 

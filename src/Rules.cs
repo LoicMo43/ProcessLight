@@ -129,7 +129,7 @@ namespace ProcessLight
 
         public void Save(Rule rule)
         {
-            if (rule.MaskValue == 0) throw new ArgumentException("Il faut au moins un cœur.");
+            if (rule.MaskValue == 0) throw new ArgumentException("il faut au moins un cœur.");
             lock (gate)
             {
                 rule.Threads = ThreadsNow;
@@ -276,7 +276,7 @@ namespace ProcessLight
             foreach (Rule rule in loaded)
             {
                 if (string.IsNullOrEmpty(rule.Exe) || rule.MaskValue == 0) continue;
-                if (string.IsNullOrEmpty(rule.Title)) rule.Title = Catalog.TitleFor(rule.Exe);
+                rule.Title = Catalog.TitleFor(rule.Exe, rule.Title);
                 if (Catalog.FindGame(rule.Exe) != null) rule.Protected = true;
                 rules[rule.Exe] = rule;
                 // Règle périmée : l'ancien fichier la refusera de lui-même au lancement.

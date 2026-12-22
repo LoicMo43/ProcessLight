@@ -111,7 +111,7 @@ namespace ProcessLight
 
             Rule current = store.Get(rule.Exe);
             KnownGame known = Catalog.FindGame(rule.Exe);
-            if (string.IsNullOrWhiteSpace(rule.Title)) rule.Title = Catalog.TitleFor(rule.Exe);
+            rule.Title = Catalog.TitleFor(rule.Exe, rule.Title);
             if (known != null) { rule.Protected = true; rule.AppId = known.AppId; }
             else if (rule.AppId <= 0) rule.AppId = current == null ? 0 : current.AppId;
 

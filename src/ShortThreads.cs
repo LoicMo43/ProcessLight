@@ -35,7 +35,7 @@ namespace ProcessLight
         public static readonly IList<int> Fast = new[] { 0, 1, 2 }.ToList().AsReadOnly();
         public static readonly IList<int> Every = Enumerable.Range(0, Policies.Count).ToList().AsReadOnly();
 
-        public static string NameOf(int value) { return value >= 0 && value < Policies.Count ? Policies[value].Name : "valeur " + value; }
+        public static string NameOf(int value) { return value >= 0 && value < Policies.Count ? Policies[value].Name : "Valeur " + value; }
 
         /// <summary>Valeurs d'un mode d'alimentation avant que ProcessLight y touche.</summary>
         public sealed class Backup
@@ -130,7 +130,7 @@ namespace ProcessLight
             Raise();
         }
 
-        private string NameOfPlan(Guid plan) { return power.NameOf(plan) ?? "supprimé"; }
+        private string NameOfPlan(Guid plan) { return power.NameOf(plan) ?? "Supprimé"; }
         private static bool SamePlan(string a, Guid b) { return string.Equals(a, b.ToString(), StringComparison.OrdinalIgnoreCase); }
         private void Raise() { Action handler = Changed; if (handler != null) handler(); }
 

@@ -23,7 +23,7 @@ namespace ProcessLight
         public readonly Verdict Verdict;
         /// <summary>Le verdict en un mot.</summary>
         public readonly string Word;
-        /// <summary>Cœurs constatés, ou « rien ».</summary>
+        /// <summary>Cœurs constatés, ou « Rien ».</summary>
         public readonly string Seen;
         /// <summary>D'où vient le constat, et quand.</summary>
         public readonly string How;
@@ -32,7 +32,7 @@ namespace ProcessLight
 
         private Proof(Verdict verdict, string word, string seen, string how, string next) { Verdict = verdict; Word = word; Seen = seen; How = how; Next = next; }
 
-        private const string Nothing = "rien";
+        private const string Nothing = "Rien";
         private const string OtherTool = "Remis trois fois, rechangé à chaque fois. Si Process Lasso ou un outil semblable tourne, ferme-le.";
         private const string SeeLaunch = "regarde « Lancement du jeu ».";
 
@@ -46,7 +46,7 @@ namespace ProcessLight
         {
             int threads = Topology.CountBits(topology.All);
             if (rule.Threads != 0 && rule.Threads != threads)
-                return Problem("Suspendue", Nothing, "règle faite pour " + rule.Threads + " threads, il y en a " + threads, "Vérifie les cœurs et enregistre à nouveau.");
+                return Problem("Suspendue", Nothing, "Règle faite pour " + rule.Threads + " threads, il y en a " + threads, "Vérifie les cœurs et enregistre à nouveau.");
             ulong wanted = topology.Clamp(rule.MaskValue);
             return !rule.Protected ? OfApp(entry, wanted) : rule.UsesSteam ? OfSteam(rule, entry, last, steam, wanted, topology.All) : OfLauncher(rule, entry, last, launcher, wanted);
         }
@@ -54,8 +54,8 @@ namespace ProcessLight
         private static Proof OfApp(ProgramEntry app, ulong wanted)
         {
             if (app.Count == 0) return Wait(Nothing, app.Title + " est fermé", "Ses cœurs seront réglés à l'ouverture, si ProcessLight tourne.");
-            if (app.Masks.Count == 0) return Wait(Nothing, "pas encore relu", null);
-            string how = "relu " + At(app.ReadAt) + (app.Masks.Count > 1 && app.Masks.Distinct().Count() == 1 ? " sur " + app.Masks.Count + " processus" : "");
+            if (app.Masks.Count == 0) return Wait(Nothing, "Pas encore relu", null);
+            string how = "Relu " + At(app.ReadAt) + (app.Masks.Count > 1 && app.Masks.Distinct().Count() == 1 ? " sur " + app.Masks.Count + " processus" : "");
             if (app.Masks.All(m => m == wanted)) return Same(Topology.List(wanted), how);
             return app.Applied == ApplyResult.Denied
                 ? Problem("Refusé", Cores(app.Masks), how, "Windows refuse ce réglage, sans doute parce que le programme tourne en administrateur.")
@@ -70,14 +70,14 @@ namespace ProcessLight
             bool ready = steam == SteamLinkState.Ready || (steam == SteamLinkState.Manual && last != null);
             string start = !ready ? "Il reste à régler Steam : " + SeeLaunch : open ? "Relance le jeu depuis Steam." : "Lance le jeu depuis Steam, comme d'habitude.";
 
-            if (open && (last == null || !SameLaunch(game, last))) return Wait(Nothing, "aucune trace pour le jeu ouvert", start);
-            if (last == null) return Wait(Nothing, "jamais lancé avec cette règle", start);
+            if (open && (last == null || !SameLaunch(game, last))) return Wait(Nothing, "Aucune trace pour le jeu ouvert", start);
+            if (last == null) return Wait(Nothing, "Jamais lancé avec cette règle", start);
 
-            string how = "lancé " + At(last.When);
+            string how = "Lancé " + At(last.When);
             bool changedSince = ChangedSince(rule, last);
             if (last.Refused) return changedSince ? Wait(Topology.List(all), how, start)
                 : Problem("Refusé", Topology.List(all), how, "Ces cœurs ont été refusés au lancement. Vérifie-les et enregistre à nouveau.");
-            if (last.Mask == 0) return Wait("inconnu", how + " par une ancienne version", start);
+            if (last.Mask == 0) return Wait("Inconnu", how + " par une ancienne version", start);
             if (last.Mask != wanted) return changedSince ? Wait(Topology.List(last.Mask), how, "Tu as changé les cœurs depuis. " + start)
                 : Problem("Différent", Topology.List(last.Mask), how, start);
             return Same(Topology.List(wanted), how, ready ? null : start);
@@ -90,7 +90,7 @@ namespace ProcessLight
             if (rule.LauncherKey == null) return Problem("Sans effet", Nothing, name + " n'est pas réglé par ProcessLight", "Cette règle ne sert à rien tant que le jeu passe par " + name + ".");
 
             bool open = game.Count > 0, taken = launcher != null && launcher.State == LauncherState.UsedByOtherGame;
-            string received = last == null ? null : "hérité de " + name + " " + At(last.When);
+            string received = last == null ? null : "Hérité de " + name + " " + At(last.When);
 
             // Le jeu garde les cœurs reçus à son démarrage, que le launcher soit encore ouvert ou non.
             // La note porte l'heure exacte de départ : à une milliseconde près, c'est une autre partie.
@@ -105,29 +105,29 @@ namespace ProcessLight
 
             if (launcher == null || launcher.Masks.Count == 0)
             {
-                if (open) return Wait(Nothing, "aucune trace pour le jeu ouvert", "Relance-le depuis " + name + " pendant que ProcessLight tourne.");
+                if (open) return Wait(Nothing, "Aucune trace pour le jeu ouvert", "Relance-le depuis " + name + " pendant que ProcessLight tourne.");
                 if (taken) return Wait(Nothing, name + " est fermé et réservé à " + launcher.OtherGame, "Pour ce jeu, " + SeeLaunch);
                 return lastWasRight ? Same(Topology.List(wanted), received) : Wait(Nothing, name + " est fermé", "Ouvre " + name + " pendant que ProcessLight tourne, puis lance le jeu.");
             }
 
-            string seen = Cores(launcher.Masks), how = "sur " + name + ", relu " + At(launcher.ReadAt);
-            if (taken) return Problem("Différent", seen, "sur " + name + ", réglé pour " + launcher.OtherGame, "Pour ce jeu, " + SeeLaunch);
+            string seen = Cores(launcher.Masks), how = "Sur " + name + ", relu " + At(launcher.ReadAt);
+            if (taken) return Problem("Différent", seen, "Sur " + name + ", réglé pour " + launcher.OtherGame, "Pour ce jeu, " + SeeLaunch);
             if (launcher.State == LauncherState.Denied) return Problem("Refusé", seen, how, "Windows refuse de régler " + name + ", sans doute parce qu'il tourne en administrateur : " + SeeLaunch);
             if (launcher.State == LauncherState.Overridden) return Problem("Différent", seen, how, OtherTool);
 
             if (lastWasRight) return Same(Topology.List(wanted), received);
-            if (!open) return Wait(seen, "sur " + name + ", jeu fermé", "Lance le jeu depuis " + name + ".");
-            if (launcher.GameIsOlder) return Wait(seen, "sur " + name + ", mais le jeu était déjà ouvert", "Relance le jeu pour qu'il prenne ces cœurs.");
-            return new Proof(Verdict.Waiting, "Pas de preuve", seen, "sur " + name + ", mais son lien avec le jeu n'a pas été vu",
+            if (!open) return Wait(seen, "Sur " + name + ", jeu fermé", "Lance le jeu depuis " + name + ".");
+            if (launcher.GameIsOlder) return Wait(seen, "Sur " + name + ", mais le jeu était déjà ouvert", "Relance le jeu pour qu'il prenne ces cœurs.");
+            return new Proof(Verdict.Waiting, "Pas de preuve", seen, "Sur " + name + ", mais son lien avec le jeu n'a pas été vu",
                 "Regarde la charge ci-dessous pendant que le jeu tourne : les threads décochés doivent rester calmes.");
         }
 
         /// <summary>Threads courts : le constat est la valeur que Windows annonce en vigueur, pas celle qu'on vient d'écrire.</summary>
         public static Proof OfShortThreads(ShortThreads s)
         {
-            if (!s.Supported) return Problem("Absent", Nothing, "ce Windows ne connaît pas ce réglage", null);
+            if (!s.Supported) return Problem("Absent", Nothing, "Ce Windows ne connaît pas ce réglage", null);
             if (!s.InForce.HasValue) return Wait(Nothing, "Windows n'a encore rien annoncé", null);
-            string seen = ShortThreads.NameOf(s.InForce.Value), how = "annoncé par Windows " + At(s.AnnouncedAt);
+            string seen = ShortThreads.NameOf(s.InForce.Value), how = "Annoncé par Windows " + At(s.AnnouncedAt);
             if (!s.Asked.HasValue) return new Proof(Verdict.Waiting, "Rien demandé", seen, how, null);
             if (s.Asked == s.InForce) return Same(seen, how);
             string former = s.FormerPlanName;
@@ -148,7 +148,7 @@ namespace ProcessLight
         private static string Cores(List<ulong> masks)
         {
             var groups = masks.GroupBy(m => m).OrderByDescending(g => g.Count()).Select(g => new { Text = g.Key == 0 ? "illisible" : Topology.List(g.Key), Count = g.Count() }).ToList();
-            return groups.Count == 1 ? groups[0].Text : string.Join(", ", groups.Select(g => g.Text + " (" + g.Count + " processus)"));
+            return groups.Count == 1 ? (masks[0] == 0 ? "Illisible" : groups[0].Text) : string.Join(", ", groups.Select(g => g.Text + " (" + g.Count + " processus)"));
         }
 
         private static string At(DateTime when) { return when.ToString(when.Date == DateTime.Today ? "'à' HH:mm" : "'le' dd/MM 'à' HH:mm"); }
