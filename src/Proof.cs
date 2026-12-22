@@ -1,0 +1,156 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace ProcessLight
+{
+    public enum Verdict
+    {
+        /// <summary>Rien à comparer pour l'instant.</summary>
+        Waiting,
+        /// <summary>Les cœurs constatés sont ceux qui sont demandés.</summary>
+        Same,
+        /// <summary>Cœurs différents, refusés, ou règle sans effet.</summary>
+        Problem
+    }
+
+    /// <summary>
+    /// Compare les cœurs demandés aux cœurs constatés. Seul endroit qui décide d'un verdict :
+    /// « Identique » exige un constat, jamais une supposition.
+    /// </summary>
+    public sealed class Proof
+    {
+        public readonly Verdict Verdict;
+        /// <summary>Le verdict en un mot.</summary>
+        public readonly string Word;
+        /// <summary>Cœurs constatés, ou « rien ».</summary>
+        public readonly string Seen;
+        /// <summary>D'où vient le constat, et quand.</summary>
+        public readonly string How;
+        /// <summary>Ce qu'il reste à faire, ou null.</summary>
+        public readonly string Next;
+
+        private Proof(Verdict verdict, string word, string seen, string how, string next) { Verdict = verdict; Word = word; Seen = seen; How = how; Next = next; }
+
+        private const string Nothing = "rien";
+        private const string OtherTool = "Remis trois fois, rechangé à chaque fois. Si Process Lasso ou un outil semblable tourne, ferme-le.";
+        private const string SeeLaunch = "regarde « Lancement du jeu ».";
+
+        private static Proof Wait(string seen, string how, string next) { return new Proof(Verdict.Waiting, "En attente", seen, how, next); }
+        private static Proof Same(string seen, string how, string next = null) { return new Proof(Verdict.Same, "Identique", seen, how, next); }
+        private static Proof Problem(string word, string seen, string how, string next) { return new Proof(Verdict.Problem, word, seen, how, next); }
+
+        /// <param name="last">Dernier démarrage noté (RuleStore.LastTrace), ou null.</param>
+        /// <param name="launcher">État du launcher réglé pour ce jeu, ou null.</param>
+        public static Proof Of(Rule rule, ProgramEntry entry, LaunchTrace last, LauncherStatus launcher, SteamLinkState steam, Topology topology)
+        {
+            int threads = Topology.CountBits(topology.All);
+            if (rule.Threads != 0 && rule.Threads != threads)
+                return Problem("Suspendue", Nothing, "règle faite pour " + rule.Threads + " threads, il y en a " + threads, "Vérifie les cœurs et enregistre à nouveau.");
+            ulong wanted = topology.Clamp(rule.MaskValue);
+            return !rule.Protected ? OfApp(entry, wanted) : rule.UsesSteam ? OfSteam(rule, entry, last, steam, wanted, topology.All) : OfLauncher(rule, entry, last, launcher, wanted);
+        }
+
+        private static Proof OfApp(ProgramEntry app, ulong wanted)
+        {
+            if (app.Count == 0) return Wait(Nothing, app.Title + " est fermé", "Ses cœurs seront réglés à l'ouverture, si ProcessLight tourne.");
+            if (app.Masks.Count == 0) return Wait(Nothing, "pas encore relu", null);
+            string how = "relu " + At(app.ReadAt) + (app.Masks.Count > 1 && app.Masks.Distinct().Count() == 1 ? " sur " + app.Masks.Count + " processus" : "");
+            if (app.Masks.All(m => m == wanted)) return Same(Topology.List(wanted), how);
+            return app.Applied == ApplyResult.Denied
+                ? Problem("Refusé", Cores(app.Masks), how, "Windows refuse ce réglage, sans doute parce que le programme tourne en administrateur.")
+                : Problem("Différent", Cores(app.Masks), how, OtherTool);
+        }
+
+        /// <summary>Le jeu n'est jamais relu : le constat est ce que le fichier de lancement a noté.</summary>
+        private static Proof OfSteam(Rule rule, ProgramEntry game, LaunchTrace last, SteamLinkState steam, ulong wanted, ulong all)
+        {
+            bool open = game.Count > 0;
+            // Ligne collée à la main : Steam reste « Manual », mais une trace prouve qu'elle est en place.
+            bool ready = steam == SteamLinkState.Ready || (steam == SteamLinkState.Manual && last != null);
+            string start = !ready ? "Il reste à régler Steam : " + SeeLaunch : open ? "Relance le jeu depuis Steam." : "Lance le jeu depuis Steam, comme d'habitude.";
+
+            if (open && (last == null || !SameLaunch(game, last))) return Wait(Nothing, "aucune trace pour le jeu ouvert", start);
+            if (last == null) return Wait(Nothing, "jamais lancé avec cette règle", start);
+
+            string how = "lancé " + At(last.When);
+            bool changedSince = ChangedSince(rule, last);
+            if (last.Refused) return changedSince ? Wait(Topology.List(all), how, start)
+                : Problem("Refusé", Topology.List(all), how, "Ces cœurs ont été refusés au lancement. Vérifie-les et enregistre à nouveau.");
+            if (last.Mask == 0) return Wait("inconnu", how + " par une ancienne version", start);
+            if (last.Mask != wanted) return changedSince ? Wait(Topology.List(last.Mask), how, "Tu as changé les cœurs depuis. " + start)
+                : Problem("Différent", Topology.List(last.Mask), how, start);
+            return Same(Topology.List(wanted), how, ready ? null : start);
+        }
+
+        /// <summary>Le launcher est relu, pas le jeu : le constat est ce que le jeu a reçu de lui, noté quand on l'a vu démarrer.</summary>
+        private static Proof OfLauncher(Rule rule, ProgramEntry game, LaunchTrace last, LauncherStatus launcher, ulong wanted)
+        {
+            string name = rule.LauncherName;
+            if (rule.LauncherKey == null) return Problem("Sans effet", Nothing, name + " n'est pas réglé par ProcessLight", "Cette règle ne sert à rien tant que le jeu passe par " + name + ".");
+
+            bool open = game.Count > 0, taken = launcher != null && launcher.State == LauncherState.UsedByOtherGame;
+            string received = last == null ? null : "hérité de " + name + " " + At(last.When);
+
+            // Le jeu garde les cœurs reçus à son démarrage, que le launcher soit encore ouvert ou non.
+            // La note porte l'heure exacte de départ : à une milliseconde près, c'est une autre partie.
+            if (open && last != null && Math.Abs((game.Started - last.When).TotalMilliseconds) < 1 && (launcher == null || !launcher.GameFromElsewhere))
+            {
+                if (last.Mask == wanted) return Same(Topology.List(wanted), received);
+                string again = taken ? "Pour ce jeu, " + SeeLaunch : "Relance le jeu depuis " + name + ".";
+                return ChangedSince(rule, last) ? Wait(Topology.List(last.Mask), received, "Tu as changé les cœurs depuis. " + again)
+                    : Problem("Différent", Topology.List(last.Mask), received, again);
+            }
+            bool lastWasRight = !open && last != null && last.Mask == wanted;
+
+            if (launcher == null || launcher.Masks.Count == 0)
+            {
+                if (open) return Wait(Nothing, "aucune trace pour le jeu ouvert", "Relance-le depuis " + name + " pendant que ProcessLight tourne.");
+                if (taken) return Wait(Nothing, name + " est fermé et réservé à " + launcher.OtherGame, "Pour ce jeu, " + SeeLaunch);
+                return lastWasRight ? Same(Topology.List(wanted), received) : Wait(Nothing, name + " est fermé", "Ouvre " + name + " pendant que ProcessLight tourne, puis lance le jeu.");
+            }
+
+            string seen = Cores(launcher.Masks), how = "sur " + name + ", relu " + At(launcher.ReadAt);
+            if (taken) return Problem("Différent", seen, "sur " + name + ", réglé pour " + launcher.OtherGame, "Pour ce jeu, " + SeeLaunch);
+            if (launcher.State == LauncherState.Denied) return Problem("Refusé", seen, how, "Windows refuse de régler " + name + ", sans doute parce qu'il tourne en administrateur : " + SeeLaunch);
+            if (launcher.State == LauncherState.Overridden) return Problem("Différent", seen, how, OtherTool);
+
+            if (lastWasRight) return Same(Topology.List(wanted), received);
+            if (!open) return Wait(seen, "sur " + name + ", jeu fermé", "Lance le jeu depuis " + name + ".");
+            if (launcher.GameIsOlder) return Wait(seen, "sur " + name + ", mais le jeu était déjà ouvert", "Relance le jeu pour qu'il prenne ces cœurs.");
+            return new Proof(Verdict.Waiting, "Pas de preuve", seen, "sur " + name + ", mais son lien avec le jeu n'a pas été vu",
+                "Regarde la charge ci-dessous pendant que le jeu tourne : les threads décochés doivent rester calmes.");
+        }
+
+        /// <summary>Threads courts : le constat est la valeur que Windows annonce en vigueur, pas celle qu'on vient d'écrire.</summary>
+        public static Proof OfShortThreads(ShortThreads s)
+        {
+            if (!s.Supported) return Problem("Absent", Nothing, "ce Windows ne connaît pas ce réglage", null);
+            if (!s.InForce.HasValue) return Wait(Nothing, "Windows n'a encore rien annoncé", null);
+            string seen = ShortThreads.NameOf(s.InForce.Value), how = "annoncé par Windows " + At(s.AnnouncedAt);
+            if (!s.Asked.HasValue) return new Proof(Verdict.Waiting, "Rien demandé", seen, how, null);
+            if (s.Asked == s.InForce) return Same(seen, how);
+            string former = s.FormerPlanName;
+            return Problem("Différent", seen, how, former == null
+                ? "Changé depuis par Windows ou par un autre outil. Applique-le à nouveau."
+                : "Choisi dans le mode d'alimentation " + Quote(former) + ", le mode actif est " + Quote(s.PlanName) + ". Chaque mode a sa valeur : applique-le à nouveau.");
+        }
+
+        /// <summary>Espaces insécables : un guillemet ne se retrouve jamais seul à la ligne.</summary>
+        private static string Quote(string name) { return "«\u00A0" + name + "\u00A0»"; }
+
+        private static bool ChangedSince(Rule rule, LaunchTrace last) { return new DateTime(rule.Updated, DateTimeKind.Utc).ToLocalTime() > last.When; }
+
+        /// <summary>Le jeu ouvert est bien celui que la règle a démarré.</summary>
+        private static bool SameLaunch(ProgramEntry game, LaunchTrace last) { return game.Started >= last.When.AddSeconds(-5) && game.Started <= last.When.AddMinutes(3); }
+
+        /// <summary>« 2 à 15 », ou le détail quand les processus n'ont pas tous les mêmes cœurs.</summary>
+        private static string Cores(List<ulong> masks)
+        {
+            var groups = masks.GroupBy(m => m).OrderByDescending(g => g.Count()).Select(g => new { Text = g.Key == 0 ? "illisible" : Topology.List(g.Key), Count = g.Count() }).ToList();
+            return groups.Count == 1 ? groups[0].Text : string.Join(", ", groups.Select(g => g.Text + " (" + g.Count + " processus)"));
+        }
+
+        private static string At(DateTime when) { return when.ToString(when.Date == DateTime.Today ? "'à' HH:mm" : "'le' dd/MM 'à' HH:mm"); }
+    }
+}

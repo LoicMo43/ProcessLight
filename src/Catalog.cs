@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace ProcessLight
+{
+    public enum Kind
+    {
+        /// <summary>Appli ordinaire : ProcessLight peut régler ses cœurs tout de suite.</summary>
+        Normal,
+        /// <summary>Jeu : jamais ouvert ni modifié, la règle passe par son lancement.</summary>
+        Protected,
+        /// <summary>Launcher ou explorateur : transmettrait ses cœurs à tout ce qu'il démarre.</summary>
+        Launcher,
+        /// <summary>Windows ou anticheat : on n'y touche jamais.</summary>
+        Untouchable
+    }
+
+    public sealed class KnownGame
+    {
+        public readonly string Prefix;
+        public readonly string Title;
+        public readonly int AppId;
+        /// <summary>Launcher habituel quand le jeu n'est pas lancé par Steam.</summary>
+        public readonly string Family;
+        public KnownGame(string prefix, string title, int appId, string family = null) { Prefix = prefix; Title = title; AppId = appId; Family = family; }
+    }
+
+    public sealed class LauncherFamily
+    {
+        public readonly string Id;
+        public readonly string Name;
+        /// <summary>ProcessLight peut régler ce launcher pour que ses jeux héritent de ses cœurs.</summary>
+        public readonly bool Adjustable;
+        public readonly string[] Exes;
+        public LauncherFamily(string id, string name, bool adjustable, params string[] exes) { Id = id; Name = name; Adjustable = adjustable; Exes = exes; }
+    }
+
+    public sealed class Classification
+    {
+        public Kind Kind;
+        /// <summary>Launcher parmi les parents de ce programme, ou null.</summary>
+        public string Family;
+        /// <summary>Vrai si l'utilisateur ne peut pas changer ce classement.</summary>
+        public bool Locked;
+    }
+
+    /// <summary>Décide, à partir des noms et des liens de parenté uniquement, à quoi ProcessLight a le droit de toucher.</summary>
+    public static class Catalog
+    {
+        private static readonly KnownGame[] Games =
+        {
+            new KnownGame("cs2", "Counter-Strike 2", 730),
+            new KnownGame("EscapeFromTarkovArena", "Tarkov Arena", 0, "bsg"),
+            new KnownGame("EscapeFromTarkov", "Escape from Tarkov", 3932890, "bsg"),
+            new KnownGame("PioneerGame*", "ARC Raiders", 1808500),
+            new KnownGame("Discovery*", "THE FINALS", 2073850),
+            new KnownGame("VALORANT*", "VALORANT", 0, "riot"),
+            new KnownGame("League of Legends", "League of Legends", 0, "riot"),
+            new KnownGame("FortniteClient*", "Fortnite", 0, "epic"),
+            new KnownGame("r5apex*", "Apex Legends", 1172470, "ea"),
+            new KnownGame("TslGame*", "PUBG", 578080),
+            new KnownGame("RustClient", "Rust", 252490),
+            new KnownGame("RainbowSix*", "Rainbow Six Siege", 359550, "ubisoft"),
+            new KnownGame("DayZ*", "DayZ", 221100),
+            new KnownGame("destiny2", "Destiny 2", 1085660),
+            new KnownGame("eldenring", "ELDEN RING", 1245620),
+            new KnownGame("cod", "Call of Duty", 0, "battlenet"),
+            new KnownGame("bf6", "Battlefield 6", 0, "ea"),
+            new KnownGame("Overwatch", "Overwatch", 0, "battlenet")
+        };
+
+        private static readonly string[] AntiCheats =
+        {
+            "EasyAntiCheat*", "start_protected_game", "BEService*", "BELauncher*", "EscapeFromTarkov_BE", "faceit*",
+            "vgc", "vgm", "vgtray", "EAAntiCheat*", "ESEA*", "GameGuard*", "GameMon*", "PnkBstr*", "ACE-*"
+        };
+
+        private static readonly string[] WindowsCore =
+        {
+            "System", "Registry", "Secure System", "Memory Compression", "smss", "csrss", "wininit", "winlogon", "services",
+            "lsass", "lsaiso", "svchost", "fontdrvhost", "dwm", "sihost", "ctfmon", "conhost", "dllhost", "RuntimeBroker",
+            "taskhostw", "SecurityHealth*", "MsMpEng", "NisSrv", "LogonUI", "ShellExperienceHost", "StartMenuExperienceHost",
+            "SearchHost", "TextInputHost", "ApplicationFrameHost", "WUDFHost", "audiodg", "spoolsv", "smartscreen", "ProcessLight"
+        };
+
+        public static readonly LauncherFamily[] Families =
+        {
+            // Steam a mieux : une option de lancement par jeu (SteamConfig.cs).
+            new LauncherFamily("steam", "Steam", false, "steam", "steamwebhelper", "steamservice", "steamerrorreporter*", "GameOverlayUI*"),
+            new LauncherFamily("bsg", "BSG", true, "BsgLauncher"),
+            new LauncherFamily("epic", "Epic Games", true, "EpicGamesLauncher", "EpicWebHelper"),
+            new LauncherFamily("ea", "EA", true, "EADesktop", "EALauncher*", "EALaunchHelper", "EABackgroundService"),
+            new LauncherFamily("ubisoft", "Ubisoft", true, "UbisoftConnect", "upc", "UplayWebCore"),
+            new LauncherFamily("battlenet", "Battle.net", true, "Battle.net"),
+            new LauncherFamily("gog", "GOG Galaxy", true, "GalaxyClient*"),
+            new LauncherFamily("rockstar", "Rockstar", true, "RockstarGamesLauncher", "Launcher", "LauncherPatcher"),
+            // Vanguard surveille de près : on laisse le client Riot tranquille.
+            new LauncherFamily("riot", "Riot", false, "RiotClient*"),
+            // Les jeux Xbox sont démarrés par un service de Windows : rien à hériter de l'appli Xbox.
+            new LauncherFamily("xbox", "Xbox", false, "XboxPcApp*", "XboxPcTray")
+        };
+
+        public static LauncherFamily FamilyOf(string exe) { return Families.FirstOrDefault(f => MatchesAny(exe, f.Exes)); }
+        public static LauncherFamily Family(string id) { return Families.FirstOrDefault(f => f.Id == id); }
+        public static KnownGame FindGame(string exe) { return Games.FirstOrDefault(g => Matches(BaseName(exe), g.Prefix)); }
+        public static bool IsAntiCheat(string exe) { return MatchesAny(exe, AntiCheats); }
+        public static bool IsUntouchable(string exe) { return MatchesAny(exe, AntiCheats) || MatchesAny(exe, WindowsCore); }
+        public static bool IsLauncher(string exe) { return FamilyOf(exe) != null || BaseName(exe).Equals("explorer", StringComparison.OrdinalIgnoreCase); }
+
+        public static string BaseName(string exe)
+        {
+            return exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe.Substring(0, exe.Length - 4) : exe;
+        }
+
+        public static string TitleFor(string exe)
+        {
+            KnownGame game = FindGame(exe);
+            if (game != null) return game.Title;
+            string name = BaseName(exe);
+            return name.Length == 0 ? exe : char.ToUpper(name[0]) + name.Substring(1);
+        }
+
+        /// <param name="p">Programme déjà relié à ses parents (ProcessScanner.Link).</param>
+        /// <param name="rule">Règle déjà enregistrée pour ce programme, ou null.</param>
+        /// <param name="steamGameRunning">Steam signale un jeu en cours.</param>
+        public static Classification Classify(ProcInfo p, Rule rule, bool steamGameRunning)
+        {
+            var result = new Classification();
+            if (IsUntouchable(p.Name)) { result.Kind = Kind.Untouchable; result.Locked = true; return result; }
+            if (IsLauncher(p.Name)) { result.Kind = Kind.Launcher; result.Locked = true; return result; }
+
+            bool gameParent;
+            Ancestry(p, out gameParent, out result.Family);
+
+            if (FindGame(p.Name) != null) { result.Kind = Kind.Protected; result.Locked = true; return result; }
+            if (rule != null) { result.Kind = rule.Protected ? Kind.Protected : Kind.Normal; return result; }
+
+            // Dans le doute (parent disparu pendant qu'un jeu Steam tourne), on considère que c'est un jeu.
+            result.Kind = gameParent || (!p.ParentOpen && steamGameRunning) ? Kind.Protected : Kind.Normal;
+            return result;
+        }
+
+        /// <summary>Remonte les parents, ouverts ou retenus après leur fermeture, jusqu'au premier launcher.</summary>
+        private static void Ancestry(ProcInfo p, out bool gameParent, out string family)
+        {
+            gameParent = false; family = null;
+            ProcInfo parent = p.Parent;
+            for (int depth = 0; depth < 32 && parent != null; depth++, parent = parent.Parent)
+            {
+                string name = BaseName(parent.Name);
+                if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return;
+                if (IsAntiCheat(parent.Name) || FindGame(parent.Name) != null) gameParent = true;
+                if (IsLauncher(parent.Name))
+                {
+                    gameParent = true;
+                    family = FamilyOf(parent.Name).Id;
+                    return;
+                }
+            }
+        }
+
+        private static bool MatchesAny(string exe, string[] patterns)
+        {
+            string name = BaseName(exe);
+            foreach (string pattern in patterns) if (Matches(name, pattern)) return true;
+            return false;
+        }
+
+        private static bool Matches(string name, string pattern)
+        {
+            if (pattern.EndsWith("*")) return name.StartsWith(pattern.Substring(0, pattern.Length - 1), StringComparison.OrdinalIgnoreCase);
+            return name.Equals(pattern, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}

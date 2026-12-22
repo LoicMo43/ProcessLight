@@ -1,0 +1,150 @@
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+namespace ProcessLight
+{
+    /// <summary>Le réglage « threads courts » dans les modes d'alimentation de Windows ; remplacé par un faux dans les tests.</summary>
+    public interface IPowerPlan
+    {
+        /// <summary>Ce Windows connaît le réglage.</summary>
+        bool Supported { get; }
+        /// <summary>Valeur que Windows annonce en vigueur, sur secteur ou sur batterie selon le moment ; null si rien n'a été annoncé.</summary>
+        int? InForce { get; }
+        DateTime AnnouncedAt { get; }
+        /// <summary>Windows annonce une valeur. Appelé depuis un autre thread.</summary>
+        event Action Announced;
+
+        Guid Active();
+        /// <summary>Nom du mode, ou null s'il n'existe plus.</summary>
+        string NameOf(Guid plan);
+        void Read(Guid plan, out int ac, out int dc);
+        /// <summary>Écrit dans ce mode et, s'il est actif, attend un court instant que Windows annonce la nouvelle valeur.</summary>
+        void Write(Guid plan, int ac, int dc);
+    }
+
+    /// <summary>
+    /// Seul endroit qui modifie l'alimentation de Windows, et seulement ce réglage. API documentées par Microsoft (powrprof),
+    /// ouvertes à un utilisateur ordinaire : pas de droits administrateur.
+    /// </summary>
+    public sealed class WindowsPowerPlan : IPowerPlan, IDisposable
+    {
+        private static Guid processor = new Guid("54533251-82be-4824-96c1-47b60b740d00"); // SUB_PROCESSOR
+        private static Guid setting = new Guid("bae08b81-2d5e-4688-ad6a-13243356654b"); // SHORTSCHEDPOLICY
+        private const uint DeviceNotifyCallback = 2;
+        private const int ValueOffset = 20; // POWERBROADCAST_SETTING : GUID, taille, puis la valeur
+        private static readonly TimeSpan Patience = TimeSpan.FromMilliseconds(500);
+
+        private readonly object gate = new object();
+        private readonly NotifyCallback callback; // gardé ici : Windows l'appelle tant que l'inscription existe
+        private IntPtr registration;
+        private int? inForce;
+        private DateTime announcedAt;
+
+        public event Action Announced;
+        public bool Supported { get; private set; }
+        public int? InForce { get { lock (gate) return inForce; } }
+        public DateTime AnnouncedAt { get { lock (gate) return announcedAt; } }
+
+        public WindowsPowerPlan()
+        {
+            try
+            {
+                int ac, dc;
+                Read(Active(), out ac, out dc);
+                Supported = true;
+            }
+            catch (Win32Exception) { return; }
+            callback = OnSetting;
+            var subscriber = new Subscriber { Callback = callback };
+            // Windows donne la valeur en vigueur dès l'inscription, puis à chaque changement. S'il refuse, InForce reste vide et l'écran le dit.
+            PowerSettingRegisterNotification(ref setting, DeviceNotifyCallback, ref subscriber, out registration);
+        }
+
+        public void Dispose()
+        {
+            if (registration != IntPtr.Zero) PowerSettingUnregisterNotification(registration);
+            registration = IntPtr.Zero;
+        }
+
+        private uint OnSetting(IntPtr context, uint type, IntPtr data)
+        {
+            if (data == IntPtr.Zero || (Guid)Marshal.PtrToStructure(data, typeof(Guid)) != setting) return 0;
+            lock (gate)
+            {
+                inForce = Marshal.ReadInt32(data, ValueOffset);
+                announcedAt = DateTime.Now;
+                Monitor.PulseAll(gate);
+            }
+            Action handler = Announced;
+            if (handler != null) handler();
+            return 0;
+        }
+
+        public Guid Active()
+        {
+            IntPtr plan;
+            Check(PowerGetActiveScheme(IntPtr.Zero, out plan));
+            try { return (Guid)Marshal.PtrToStructure(plan, typeof(Guid)); }
+            finally { LocalFree(plan); }
+        }
+
+        public string NameOf(Guid plan)
+        {
+            uint size = 1024;
+            var name = new byte[size];
+            if (PowerReadFriendlyName(IntPtr.Zero, ref plan, IntPtr.Zero, IntPtr.Zero, name, ref size) != 0) return null;
+            return Encoding.Unicode.GetString(name, 0, (int)size).TrimEnd('\0');
+        }
+
+        public void Read(Guid plan, out int ac, out int dc)
+        {
+            uint onMains, onBattery;
+            Check(PowerReadACValueIndex(IntPtr.Zero, ref plan, ref processor, ref setting, out onMains));
+            Check(PowerReadDCValueIndex(IntPtr.Zero, ref plan, ref processor, ref setting, out onBattery));
+            ac = (int)onMains;
+            dc = (int)onBattery;
+        }
+
+        public void Write(Guid plan, int ac, int dc)
+        {
+            Check(PowerWriteACValueIndex(IntPtr.Zero, ref plan, ref processor, ref setting, (uint)ac));
+            Check(PowerWriteDCValueIndex(IntPtr.Zero, ref plan, ref processor, ref setting, (uint)dc));
+            if (Active() != plan) return;
+            Check(PowerSetActiveScheme(IntPtr.Zero, ref plan)); // sans cela, Windows garde l'ancienne valeur en vigueur
+            DateTime limit = DateTime.UtcNow + Patience;
+            lock (gate)
+                while (inForce != ac && inForce != dc)
+                {
+                    TimeSpan left = limit - DateTime.UtcNow;
+                    if (left <= TimeSpan.Zero || !Monitor.Wait(gate, left)) return;
+                }
+        }
+
+        private static void Check(uint error) { if (error != 0) throw new Win32Exception((int)error); }
+
+        // ---- Windows ----
+
+        private delegate uint NotifyCallback(IntPtr context, uint type, IntPtr data);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Subscriber
+        {
+            public NotifyCallback Callback;
+            public IntPtr Context;
+        }
+
+        [DllImport("powrprof.dll")] private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr plan);
+        [DllImport("powrprof.dll")] private static extern uint PowerSetActiveScheme(IntPtr root, ref Guid plan);
+        [DllImport("powrprof.dll")] private static extern uint PowerReadACValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, out uint value);
+        [DllImport("powrprof.dll")] private static extern uint PowerReadDCValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, out uint value);
+        [DllImport("powrprof.dll")] private static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, uint value);
+        [DllImport("powrprof.dll")] private static extern uint PowerWriteDCValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, uint value);
+        [DllImport("powrprof.dll")] private static extern uint PowerReadFriendlyName(IntPtr root, ref Guid plan, IntPtr group, IntPtr setting, byte[] name, ref uint size);
+        [DllImport("powrprof.dll")] private static extern uint PowerSettingRegisterNotification(ref Guid setting, uint flags, ref Subscriber recipient, out IntPtr registration);
+        [DllImport("powrprof.dll")] private static extern uint PowerSettingUnregisterNotification(IntPtr registration);
+        [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
+    }
+}
