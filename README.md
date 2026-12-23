@@ -216,7 +216,7 @@ Pour voir tous les écrans sans ouvrir ProcessLight :
 **Publier une version**, avec git et GitHub CLI (`gh`) installés et connectés :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\publier.ps1 -Version 1.3.0 -Notes "- Ce qui change"
+powershell -ExecutionPolicy Bypass -File .\publier.ps1 -Version 1.3.1 -Notes "- Ce qui change"
 ```
 
 Le script change le numéro de version, lance les tests, envoie le code, publie le programme, puis vérifie ce que GitHub propose. Le dépôt est écrit dans `src\Updater.cs` et doit être public.

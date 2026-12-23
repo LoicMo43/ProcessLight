@@ -850,6 +850,33 @@ namespace ProcessLight.Tests
             Equal(1, Store("abime").All().Count);
         }
 
+        private static void Test_fichier_vide_signale_comme_illisible()
+        {
+            Equal(null, Store("jamais-servi").RecoveredFrom); // aucun fichier : rien n'a été perdu
+            Topology t = Topology.Detect();
+            string[] files = { "regles.json", "coeurs-origine.json", "threads-courts.json", "tout-remettre.json" };
+            foreach (string content in new[] { "", " \r\n", "null" })
+            {
+                string name = "fichier-vide-" + content.Length, dir = Path.Combine(work, name);
+                Store(name).Save(new Rule { Exe = "a.exe", Title = "A", MaskValue = 1 });
+                foreach (string file in files) File.WriteAllText(Path.Combine(dir, file), content);
+
+                RuleStore s = Store(name);
+                Equal(0, s.All().Count);
+                True(s.RecoveredFrom != null, "règles perdues signalées, contenu « " + content.Trim() + " »"); Equal(content, File.ReadAllText(s.RecoveredFrom));
+                Watch watch = Watching(s, new Engine(s, t), new SteamLink(s, dir, null, () => false, id => false), t);
+                ShortThreads shortThreads = Short(name, new FakePower());
+                True(shortThreads.RecoveredFrom != null && shortThreads.Lost, "threads courts perdus signalés");
+                Equal(false, new Reset(watch, shortThreads, new Hotkeys(shortThreads), FakeStartup(watch), Desktop(watch)).Asked);
+                Equal(3, watch.Errors.Count); // les règles, les cœurs d'origine et la demande ; les threads courts sont annoncés par App.cs
+                Equal(files.Length, Directory.GetFiles(dir, "*.illisible").Length);
+
+                s.Save(new Rule { Exe = "b.exe", Title = "B", MaskValue = 1 });
+                s = Store(name);
+                Equal(1, s.All().Count); Equal(null, s.RecoveredFrom);
+            }
+        }
+
         private static void Test_regle_sans_coeur_refusee()
         {
             Throws<ArgumentException>(delegate { Store("vide").Save(new Rule { Exe = "a.exe", MaskValue = 0 }); });
@@ -1417,6 +1444,53 @@ namespace ProcessLight.Tests
             s.Delete("cs2.exe");
             Equal(true, link.Sync());
             Equal(Config, File.ReadAllText(Account(root, 0)));
+        }
+
+        private static void Test_octets_de_Steam_gardes_meme_mal_encodes()
+        {
+            // Un caractère par octet, pour écrire et comparer des octets qu'UTF-8 ne sait pas lire.
+            System.Text.Encoding bytes = System.Text.Encoding.GetEncoding(28591);
+            Func<string, string> utf8 = text => bytes.GetString(System.Text.Encoding.UTF8.GetBytes(text));
+            const string played = "\"LastPlayed\"\t\t\"1\"";
+            string good = utf8(Config);
+            int n = 0;
+            foreach (string before in new[]
+            {
+                good.Replace(played, "\"Nom\"\t\t\"Zo\u00C3\""),             // lettre coupée au milieu
+                good.Replace(played, "\"Nom\"\t\t\"Zo\u00E9 \u00FF\u0085\""), // vieux codage
+                "\u00EF\u00BB\u00BF" + good,                                 // marque de début de fichier
+                good.Replace("-novid", utf8("+name Voilà"))                  // le dernier octet de « à » ressemble à une espace
+            })
+            {
+                string name = "steam-octets-" + n++, file = Account(FakeSteam(name, ""), 0);
+                File.WriteAllBytes(file, bytes.GetBytes(before));
+                RuleStore s = Store(name + "-donnees");
+                var link = new SteamLink(s, s.DataDirectory, Path.Combine(work, name), () => false, id => true);
+                s.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 1, AppId = 730 });
+                Equal(true, link.Sync());
+                string options = new SteamConfigText(before).Get(730), line = utf8(s.SteamLine("cs2.exe")).Replace("\\", "\\\\").Replace("\"", "\\\"");
+                Equal(before.Replace("\"" + options + "\"", "\"" + line + " " + options + "\""), bytes.GetString(File.ReadAllBytes(file)));
+                s.Delete("cs2.exe");
+                Equal(true, link.Sync());
+                Equal(before, bytes.GetString(File.ReadAllBytes(file)));
+            }
+
+            // Les options du jeu elles-mêmes sont mal encodées : les réécrire les abîmerait, on ne touche à rien et on le dit.
+            string damaged = good.Replace("-novid", "+name Zo\u00C3"), account = Account(FakeSteam("steam-options-abimees", ""), 0);
+            File.WriteAllBytes(account, bytes.GetBytes(damaged));
+            RuleStore store = Store("steam-options-abimees-donnees");
+            var other = new SteamLink(store, store.DataDirectory, Path.Combine(work, "steam-options-abimees"), () => false, id => true);
+            var rule = new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 1, AppId = 730 };
+            store.Save(rule);
+            other.Sync();
+            Equal(SteamLinkState.Manual, other.StateOf(rule)); Equal(damaged, bytes.GetString(File.ReadAllBytes(account)));
+            // Ligne collée à la main devant ces options, puis règle supprimée : à effacer à la main aussi.
+            damaged = damaged.Replace("+name Zo", utf8(store.SteamLine("cs2.exe")).Replace("\\", "\\\\").Replace("\"", "\\\"") + " +name Zo");
+            File.WriteAllBytes(account, bytes.GetBytes(damaged));
+            Equal(SteamLinkState.Ready, other.StateOf(rule));
+            store.Delete("cs2.exe");
+            other.Sync();
+            Equal(730, other.Stuck.Single()); Equal(damaged, bytes.GetString(File.ReadAllBytes(account)));
         }
 
         private static void Test_reglages_de_Winlight_repris()

@@ -49,7 +49,21 @@ namespace ProcessLight
         private readonly Dictionary<int, App> apps = new Dictionary<int, App>();
         private int appsBody = -1;
 
+        /// <summary>Un caractère par octet, dans les deux sens.</summary>
+        private static readonly Encoding Bytes = Encoding.GetEncoding(28591);
+        private static readonly string ByteOrderMark = Bytes.GetString(Encoding.UTF8.GetPreamble());
+
         public SteamConfigText(string text) { this.text = text; Parse(); }
+
+        /// <summary>
+        /// Modifie le fichier sans le décoder : tout ce qui entoure les valeurs demandées garde ses octets,
+        /// même un nom de joueur mal encodé, que le passage par UTF-8 abîmerait.
+        /// </summary>
+        public static byte[] Edit(byte[] file, IDictionary<int, string> changes)
+        {
+            Dictionary<int, string> encoded = changes.ToDictionary(c => c.Key, c => Bytes.GetString(Encoding.UTF8.GetBytes(c.Value)));
+            return Bytes.GetBytes(new SteamConfigText(Bytes.GetString(file)).With(encoded));
+        }
 
         public bool Has(int appId) { return apps.ContainsKey(appId); }
         public string Get(int appId) { App a; return apps.TryGetValue(appId, out a) ? a.Value : ""; }
@@ -92,11 +106,11 @@ namespace ProcessLight
         {
             var path = new List<string>();
             string key = null;
-            int i = 0;
+            int i = text.StartsWith(ByteOrderMark, StringComparison.Ordinal) ? ByteOrderMark.Length : 0;
             while (i < text.Length)
             {
                 char c = text[i];
-                if (char.IsWhiteSpace(c) || c == '\uFEFF') { i++; continue; }
+                if (Blank(c) || c == '\uFEFF') { i++; continue; }
                 if (c == '/' && i + 1 < text.Length && text[i + 1] == '/') { while (i < text.Length && text[i] != '\n') i++; continue; }
                 if (c == '[') { while (i < text.Length && text[i] != ']') i++; i++; continue; }
                 if (c == '{')
@@ -128,13 +142,16 @@ namespace ProcessLight
             if (path.Count != 0 || key != null) throw Broken();
         }
 
+        /// <summary>Seulement les blancs ASCII : le dernier octet de « à », lu seul, passerait sinon pour une espace.</summary>
+        private static bool Blank(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
         private string Token(ref int i, out int start, out int end)
         {
             var value = new StringBuilder();
             if (text[i] != '"')
             {
                 start = i;
-                while (i < text.Length && !char.IsWhiteSpace(text[i]) && text[i] != '{' && text[i] != '}' && text[i] != '"') value.Append(text[i++]);
+                while (i < text.Length && !Blank(text[i]) && text[i] != '{' && text[i] != '}' && text[i] != '"') value.Append(text[i++]);
                 end = i;
                 return value.ToString();
             }
@@ -273,7 +290,7 @@ namespace ProcessLight
                 {
                     foreach (var file in work)
                     {
-                        string updated = new SteamConfigText(Disk.Read(file.Key)).With(file.Value);
+                        byte[] updated = SteamConfigText.Edit(Disk.ReadBytes(file.Key), file.Value);
                         Backup(file.Key);
                         Disk.Write(file.Key, updated);
                     }
@@ -349,8 +366,8 @@ namespace ProcessLight
                 foreach (var target in targets)
                 {
                     string now = target.Value.Get(rule.AppId), then = LaunchOptions.Merge(now, store.LaunchFile(rule.Exe));
-                    if (then == null) { state = SteamLinkState.Manual; break; }
                     if (then == now) continue;
+                    if (then == null || Damaged(now)) { state = SteamLinkState.Manual; break; }
                     state = SteamLinkState.Waiting;
                     Add(newWork, target.Key, rule.AppId, then);
                 }
@@ -367,14 +384,17 @@ namespace ProcessLight
                     string now = config.Value.Get(id), then = LaunchOptions.Remove(now);
                     if (!CallsUs(now)) continue;
                     callers.Add(id);
-                    if (CallsUs(then)) stuck.Add(id);
-                    if (!keep.Contains(id) && then != now) Add(newWork, config.Key, id, then);
+                    if (CallsUs(then) || Damaged(now)) stuck.Add(id);
+                    if (!keep.Contains(id) && then != now && !Damaged(now)) Add(newWork, config.Key, id, then);
                 }
 
             work = newWork;
             states = newStates;
             cacheKey = key;
         }
+
+        /// <summary>Ces options contiennent un octet que la lecture en UTF-8 a remplacé : les réécrire le perdrait.</summary>
+        private static bool Damaged(string options) { return options.IndexOf('\uFFFD') >= 0; }
 
         /// <summary>Ce texte appelle un fichier de lancement de ProcessLight, ou de Winlight.</summary>
         private bool CallsUs(string options) { return Calls(options, store.LaunchDirectory) || Calls(options, "\\" + FormerName.Name + "\\lancement"); }

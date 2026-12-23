@@ -30,15 +30,23 @@ namespace ProcessLight
 
         public static string Read(string path, Encoding encoding = null) { return Insist(() => File.ReadAllText(path, encoding ?? Utf8)); }
 
+        public static byte[] ReadBytes(string path) { return Insist(() => File.ReadAllBytes(path)); }
+
+        public static void Write(string path, string content, Encoding encoding = null) { Write(path, (encoding ?? Utf8).GetBytes(content)); }
+
         /// <summary>Écrit à côté puis échange les deux fichiers : coupé au milieu, l'ancien reste entier.</summary>
-        public static void Write(string path, string content, Encoding encoding = null)
+        public static void Write(string path, byte[] content)
         {
             string temp = path + ".tmp";
             try
             {
                 Insist<object>(delegate
                 {
-                    File.WriteAllText(temp, content, encoding ?? Utf8);
+                    using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write))
+                    {
+                        stream.Write(content, 0, content.Length);
+                        stream.Flush(true); // sur le disque avant l'échange : une coupure de courant laisserait sinon un fichier vide
+                    }
                     if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
                     return null;
                 });
@@ -51,21 +59,22 @@ namespace ProcessLight
             }
         }
 
-        /// <summary>Relit un fichier écrit par ProcessLight. Illisible, il est mis de côté : rien n'est écrasé.</summary>
+        /// <summary>Relit un fichier écrit par ProcessLight. Illisible ou vide, il est mis de côté : rien n'est écrasé.</summary>
         /// <param name="aside">Où il a été mis de côté, ou null.</param>
-        /// <returns>Le contenu, ou null si le fichier n'existe pas ou était illisible.</returns>
+        /// <returns>Le contenu, ou null si le fichier n'existe pas, était illisible ou vide.</returns>
         public static T Load<T>(string path, out string aside) where T : class
         {
             aside = null;
             if (!File.Exists(path)) return null;
             string text = Read(path);
-            try { return new JavaScriptSerializer().Deserialize<T>(text); }
-            catch (Exception) // selon ce qui est abîmé, ce lecteur lance à peu près n'importe quelle erreur
-            {
-                aside = path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".illisible";
-                File.Move(path, aside);
-                return null;
-            }
+            T found = null;
+            try { found = new JavaScriptSerializer().Deserialize<T>(text); }
+            catch (Exception) { } // selon ce qui est abîmé, ce lecteur lance à peu près n'importe quelle erreur
+            // Null sans erreur : le fichier est vide. ProcessLight n'en écrit jamais, son contenu est donc perdu lui aussi.
+            if (found != null) return found;
+            aside = path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".illisible";
+            File.Move(path, aside);
+            return null;
         }
     }
 }
