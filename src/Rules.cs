@@ -92,7 +92,7 @@ namespace ProcessLight
         public bool UsesSteam { get { return Protected && string.IsNullOrEmpty(Launcher) && string.IsNullOrEmpty(LauncherPath); } }
 
         /// <summary>
-        /// Le verrou des cœurs est posé par le fichier de lancement : celui que Steam appelle pour le jeu, ou celui qu'un raccourci appelle pour ouvrir le launcher.
+        /// Le verrou des cœurs est posé par le fichier de lancement : celui que Steam appelle pour le jeu, ou celui que ProcessLight appelle pour ouvrir le launcher (LauncherFiles.Open).
         /// Ailleurs (appli, Riot, Xbox), il n'a pas d'effet.
         /// </summary>
         [ScriptIgnore]
@@ -116,7 +116,7 @@ namespace ProcessLight
         public int? LockRefusal;
         /// <summary>Verrou pas constaté, sans qu'on puisse dire qu'il manque : le launcher a été ouvert avant que ProcessLight puisse le voir.</summary>
         public bool LockUnseen;
-        /// <summary>Pas de verrou : le launcher était déjà ouvert quand le raccourci a été pris.</summary>
+        /// <summary>Pas de verrou : le launcher était déjà ouvert quand il a été demandé.</summary>
         public bool LockLate;
         /// <summary>Pas de verrou : le jeu a été démarré hors du groupe de son launcher, par Elsewhere si on l'a vu. Ses cœurs sont inconnus.</summary>
         public bool Outside;
@@ -172,7 +172,7 @@ namespace ProcessLight
 
     /// <summary>
     /// Règles sauvegardées. Pour un jeu protégé, chaque règle a aussi un petit fichier .cmd
-    /// que Steam (ou un raccourci) appelle pour démarrer le jeu avec les bons cœurs.
+    /// que Steam (ou ProcessLight, pour un autre launcher) appelle pour démarrer le jeu avec les bons cœurs.
     /// </summary>
     public sealed class RuleStore
     {

@@ -44,9 +44,11 @@ Sur la page du jeu, sous « Lancement du jeu », active **Verrouiller ces cœurs
 
 **Autre launcher (BSG, Epic, EA, Ubisoft, Battle.net, GOG, Rockstar ou « Autre… ») :**
 
-1. Clique sur **Créer un raccourci sur le Bureau**. Si le launcher est fermé, ProcessLight peut te demander où il est.
-2. Ferme complètement le launcher, même près de l'horloge.
-3. Ouvre-le avec ce raccourci pendant que ProcessLight tourne, puis lance le jeu comme d'habitude. « Constaté » doit alors indiquer « avec le verrou ».
+1. Ferme complètement le launcher, même près de l'horloge.
+2. Clique sur **Ouvrir BSG avec le verrou** (le nom du launcher change). Le même choix est dans le menu de l'icône de ProcessLight, près de l'horloge, avec un clic droit.
+3. Lance le jeu comme d'habitude. « Constaté » doit alors indiquer « avec le verrou ».
+
+ProcessLight trouve le launcher tout seul : celui qu'il a déjà vu ouvert, sinon celui que Windows dit installé, sinon celui qu'ouvre une icône du Bureau ou du menu Démarrer. Il ne te demande où il est que s'il ne trouve rien, et une seule fois. Il ne crée pas de raccourci et ne change pas ton icône habituelle : ouvert avec elle, le launcher n'a pas le verrou.
 
 Comment ça marche :
 
@@ -58,15 +60,15 @@ Comment ça marche :
 Avec un launcher autre que Steam :
 
 - **Le verrou vaut pour tout ce qui sort du launcher** : ses autres jeux, et le navigateur s'il en ouvre un, jusqu'à la fermeture de chacun.
-- Un launcher verrouillé garde les mêmes cœurs jusqu'à sa fermeture. Pour un jeu réglé sur d'autres cœurs, ferme le launcher et prends le raccourci de ce jeu.
+- Un launcher verrouillé garde les mêmes cœurs jusqu'à sa fermeture. Pour un jeu réglé sur d'autres cœurs, ferme le launcher, puis rouvre-le depuis la page de ce jeu.
 - Quand le verrou ne prend pas, ProcessLight affiche « Sans verrou », avec la raison :
-  - **le launcher était déjà ouvert** quand tu as pris le raccourci : ferme-le complètement, puis reprends le raccourci ;
+  - **le launcher était déjà ouvert** quand tu as demandé le verrou : ferme-le complètement, puis recommence ;
   - **un autre programme a démarré le jeu**, un service par exemple : il est nommé si ProcessLight l'a vu. Si ça se reproduit alors que tu lances bien le jeu depuis son launcher, le verrou ne peut pas marcher pour ce jeu ;
   - **le launcher réclame les droits administrateur** : ProcessLight ne les demande jamais, donc le verrou ne peut pas marcher.
 - La raison reste affichée une fois le jeu fermé, jusqu'à la partie suivante.
 - S'il ne peut pas savoir si le verrou a pris, il affiche « verrou pas constaté », en gris, et jamais de vert.
-- ProcessLight voit le verrou en lisant la liste des programmes du groupe. S'il est fermé ou relancé pendant que le launcher est ouvert, le verrou tient toujours, mais il ne peut plus le lire : il affiche « verrou pas constaté ». Rouvre le launcher avec le raccourci pour avoir la preuve.
-- Si le nombre de threads du PC change (SMT coupé dans le BIOS, par exemple), la règle est « Suspendue » : le raccourci ouvre toujours le launcher, mais avec tous ses cœurs et sans verrou.
+- ProcessLight voit le verrou en lisant la liste des programmes du groupe. S'il est fermé ou relancé pendant que le launcher est ouvert, le verrou tient toujours, mais il ne peut plus le lire : il affiche « verrou pas constaté ». Ferme le launcher et rouvre-le depuis ProcessLight pour avoir la preuve.
+- Si le nombre de threads du PC change (SMT coupé dans le BIOS, par exemple), la règle est « Suspendue » : le launcher s'ouvre avec tous ses cœurs et sans verrou, jusqu'à ce que tu enregistres à nouveau.
 
 Ce qui a été essayé :
 
@@ -100,7 +102,7 @@ Dans **Cœurs**, onglet **Règles**, **Exporter…** enregistre toutes tes règl
 - **Autre processeur :** « Tous », « Sans cœur 0 », « Sans SMT » et « Sans SMT ni cœur 0 » sont adaptés à celui du PC. Des cœurs choisis un par un ne peuvent pas l'être : la règle arrive suspendue, et tu choisis ses cœurs.
 - **Décochées d'office :** les règles qui demandent une décision, par exemple un jeu protégé ici mais présenté comme une simple appli dans le fichier.
 - **Refusées :** Windows, anticheats, launchers et fichiers mal formés. Un jeu connu reste toujours un jeu protégé.
-- **Verrou :** il suit la règle du jeu, et l'import l'annonce avec « avec verrou ». Pour un launcher autre que Steam, recrée le raccourci sur ce PC.
+- **Verrou :** il suit la règle du jeu, et l'import l'annonce avec « avec verrou ».
 - Le fichier contient le nom des programmes, leurs cœurs et l'emplacement des launchers choisis avec « Autre… ». Ton nom de session Windows en est retiré s'il apparaît dans cet emplacement.
 
 ## Mises à jour
@@ -138,7 +140,7 @@ gh attestation verify ProcessLight.exe --repo LoicMo43/ProcessLight
 - Dans Steam, ProcessLight ne modifie que les options de lancement des jeux qui ont une règle, et seulement quand Steam est fermé. Avant chaque modification, il copie le fichier dans `%APPDATA%\ProcessLight\sauvegarde-steam`.
 - Dans Windows, ProcessLight ne modifie que deux réglages : son démarrage avec Windows, avec le bouton de **Réglages**, et les threads courts, seulement quand tu cliques sur **Appliquer** ou **Remettre l'origine**, que tu utilises ses raccourcis ou que tu remets tout comme avant.
 - Un seul fichier du code ouvre d'autres programmes, `src\Affinity.cs`, et il refuse les jeux et anticheats connus.
-- Le verrou, si tu l'actives, démarre le jeu à la place de Steam, ou le launcher à la place de son raccourci habituel, et n'agit que sur lui-même. Il n'ouvre ni ne modifie le jeu ensuite. Pour un launcher, ProcessLight garde seulement le droit de lire la liste des programmes du groupe.
+- Le verrou, si tu l'actives, démarre le jeu à la place de Steam, ou le launcher à la place de son icône habituelle, et n'agit que sur lui-même. Il n'ouvre ni ne modifie le jeu ensuite. Pour un launcher, ProcessLight garde seulement le droit de lire la liste des programmes du groupe.
 - Un anticheat peut toujours voir que le jeu tourne sur moins de cœurs. Aucun éditeur d'anticheat ne garantit officiellement que c'est accepté.
 
 ### Comment un jeu est reconnu
@@ -202,7 +204,8 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 | Fichier | Contenu |
 |---|---|
 | `regles.json` | tes règles |
-| `lancement\` | les fichiers que Steam ou un raccourci appelle pour lancer un jeu ou un launcher avec ses cœurs, la trace du dernier lancement, et `ProcessLight.Verrou.exe` si une règle utilise le verrou |
+| `lancement\` | les fichiers que Steam ou ProcessLight appelle pour lancer un jeu ou un launcher avec ses cœurs, la trace du dernier lancement, et `ProcessLight.Verrou.exe` si une règle utilise le verrou |
+| `launchers.json` | où sont tes launchers, pour les rouvrir sans te le demander |
 | `sauvegarde-steam\` | les fichiers de Steam, copiés avant chaque modification |
 | `coeurs-origine.json` | les cœurs qu'avaient les programmes ouverts avant leur règle |
 | `threads-courts.json` | ton choix pour les threads courts, et les valeurs d'origine |
@@ -233,7 +236,7 @@ ProcessLight est le nouveau nom de Winlight. Quitte l'ancienne version depuis so
 
 - Les options de lancement Steam passent au nouveau nom dès que Steam est fermé. D'ici là, les jeux démarrent avec les cœurs choisis dans Winlight.
 - Ne supprime `%APPDATA%\Winlight` qu'une fois Steam réglé.
-- Si tu avais créé un raccourci « (Winlight) » pour un launcher, recrée-le depuis ProcessLight.
+- Si tu avais créé un raccourci « (Winlight) » pour un launcher, supprime-le : ProcessLight ouvre le launcher lui-même.
 
 ## Développement
 

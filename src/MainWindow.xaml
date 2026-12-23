@@ -574,6 +574,7 @@
                   <TextBlock x:Name="LauncherText" Style="{StaticResource Note}"/>
                   <StackPanel Orientation="Horizontal">
                     <Button x:Name="UseLauncher" Content="Régler le launcher pour ce jeu" Margin="0,12,8,0"/>
+                    <Button x:Name="OpenLauncher" Style="{StaticResource Primary}" Margin="0,12,0,0"/>
                     <Button x:Name="MakeShortcut" Content="Créer un raccourci sur le Bureau" Margin="0,12,0,0"/>
                   </StackPanel>
                   <TextBlock x:Name="LauncherNote" Style="{StaticResource Note}" Margin="0,12,0,0"/>

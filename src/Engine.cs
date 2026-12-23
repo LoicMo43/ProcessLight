@@ -45,9 +45,9 @@ namespace ProcessLight
         public string OtherGame;
         /// <summary>Cœurs auxquels un verrou constaté tient tout ce launcher ; 0 sinon.</summary>
         public ulong Held;
-        /// <summary>Le raccourci a ouvert ce launcher sans obtenir le verrou : le numéro qu'il a noté (LaunchTrace.LockRefusal). Gardé après sa fermeture, tant que rien de plus récent n'est arrivé. Sinon null.</summary>
+        /// <summary>Le fichier de lancement a ouvert ce launcher sans obtenir le verrou : le numéro qu'il a noté (LaunchTrace.LockRefusal). Gardé après sa fermeture, tant que rien de plus récent n'est arrivé. Sinon null.</summary>
         public int? LockRefusal;
-        /// <summary>Le raccourci a été pris alors que ce launcher était déjà ouvert : le verrou ne se pose qu'à l'ouverture.</summary>
+        /// <summary>Le verrou a été demandé alors que ce launcher était déjà ouvert : le verrou ne se pose qu'à l'ouverture.</summary>
         public bool OpenedBefore;
         /// <summary>Il est sûr que ce launcher n'a pas le verrou : ouvert sous les yeux de ProcessLight, et dans aucun groupe.</summary>
         public bool Unlocked;
@@ -58,6 +58,8 @@ namespace ProcessLight
         /// <summary>Cœurs du launcher relus dans Windows, un par processus ; 0 si illisible, vide s'il est fermé.</summary>
         public List<ulong> Masks = new List<ulong>();
         public DateTime ReadAt;
+        /// <summary>Le verrou se pose à l'ouverture : il faut que le launcher soit fermé. S'il réclame les droits administrateur, il ne l'aura jamais.</summary>
+        public bool CanOpen { get { return Masks.Count == 0 && LockRefusal != Proof.NeedsAdmin; } }
     }
 
     /// <summary>Un programme que plus aucune règle ne vise, et ce que Windows a répondu quand on lui a rendu ses cœurs.</summary>
@@ -129,6 +131,8 @@ namespace ProcessLight
         public readonly GameFolders Folders;
         /// <summary>Groupes Windows où entrent les launchers verrouillés.</summary>
         public readonly LockGroups Locks;
+        /// <summary>Où sont les launchers sur ce PC.</summary>
+        public readonly LauncherFiles Files;
 
         private readonly object gate = new object();
         private readonly RuleStore store;
@@ -171,13 +175,15 @@ namespace ProcessLight
 
         /// <param name="steam">Null : aucun Steam.</param>
         /// <param name="others">Jeux déclarés par les autres launchers, ou null.</param>
-        public Engine(RuleStore store, Topology topology, Steam steam = null, OtherLibraries others = null)
+        /// <param name="files">Null : ne connaît que les launchers vus ouverts.</param>
+        public Engine(RuleStore store, Topology topology, Steam steam = null, OtherLibraries others = null, LauncherFiles files = null)
         {
             this.store = store;
             this.topology = topology;
             Steam = steam ?? new Steam(null);
             Folders = new GameFolders(Steam, others);
             Locks = new LockGroups(store.LockGroup);
+            Files = files ?? new LauncherFiles(store);
             originals = new Originals(store.DataDirectory);
             using (Process me = Process.GetCurrentProcess()) { session = me.SessionId; self = me.Id; }
         }
@@ -188,13 +194,17 @@ namespace ProcessLight
             lock (gate) { LauncherStatus s; return launchers.TryGetValue(exe, out s) ? s : null; }
         }
 
-        /// <summary>Fichier du launcher de cette règle : celui que l'utilisateur a choisi, sinon celui qui est ouvert ; null si on ne le connaît pas.</summary>
+        /// <summary>Fichier du launcher de cette règle : celui que l'utilisateur a choisi, sinon celui qui est ouvert, sinon celui que ProcessLight trouve sur ce PC ; null s'il est introuvable.</summary>
         public string LauncherFile(Rule rule)
         {
             if (!string.IsNullOrEmpty(rule.LauncherPath)) return rule.LauncherPath;
-            // Un launcher ouvre souvent d'autres programmes à lui : c'est le premier ouvert qu'il faudra rouvrir.
-            lock (gate) return last.Where(p => Visible(p) && p.Path != null && rule.Launches(p)).OrderBy(p => p.CreateTime).Select(p => NtPath.ToDos(p.Path)).FirstOrDefault(f => f != null);
+            string open;
+            lock (gate) open = FirstOpen(last.Where(p => Visible(p) && rule.Launches(p)));
+            return open ?? Files.Find(rule.Launcher);
         }
+
+        /// <summary>Un launcher ouvre souvent d'autres programmes à lui : c'est le premier ouvert qu'il faudra rouvrir.</summary>
+        private static string FirstOpen(IEnumerable<ProcInfo> opened) { return opened.Where(p => p.Path != null).OrderBy(p => p.CreateTime).Select(p => NtPath.ToDos(p.Path)).FirstOrDefault(f => f != null); }
 
         /// <summary>Dernier démarrage noté pour cette règle (RuleStore.LastTrace), complété par ce qu'on a vu du jeu depuis.</summary>
         public LaunchTrace TraceOf(Rule rule)
@@ -410,6 +420,7 @@ namespace ProcessLight
                 ulong wanted = topology.Clamp(r.MaskValue), owned = topology.Clamp(owner.MaskValue);
                 status.Held = held[r.LauncherKey];
                 List<ProcInfo> opened = all.Where(p => Visible(p) && r.Launches(p)).ToList();
+                if (string.IsNullOrEmpty(r.LauncherPath) && opened.Count > 0) Files.Note(r.Launcher, FirstOpen(opened)); // une fois fermé, on saura le rouvrir
                 LaunchTrace shortcut = r.Locks ? store.LastLaunch(r.Exe) : null; // le raccourci pris en dernier
                 if (shortcut != null && status.Held == 0)
                 {

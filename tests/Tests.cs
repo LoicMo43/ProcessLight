@@ -1880,7 +1880,7 @@ namespace ProcessLight.Tests
             {
                 Process open = Fake("launcherv3.exe", first);
                 proof = ProofNow(s, t, engine, "jeuv3.exe");
-                Equal(Verdict.Waiting, proof.Verdict); True(proof.How.Contains("verrou pas constaté") && proof.Next.Contains(Proof.Quote(Shortcut.NameOf("Jeu V3"))), proof.Sentence);
+                Equal(Verdict.Waiting, proof.Verdict); True(proof.How.Contains("verrou pas constaté") && proof.Next.Contains(Proof.Quote("Ouvrir launcherv3 avec le verrou")), proof.Sentence);
 
                 DoubleClick(s, "jeuv3.exe", launcher); WaitFor("launcherv3", 2);
                 for (int i = 0; i < 100 && (s.LastLaunch("jeuv3.exe") == null || s.LastLaunch("jeuv3.exe").When < open.StartTime); i++) Thread.Sleep(50); // noté juste après l'ouverture
@@ -1890,14 +1890,14 @@ namespace ProcessLight.Tests
                     while (DateTime.Now < open.StartTime.AddSeconds(0.5)) Thread.Sleep(50); // sur une machine rapide, le jeu naîtrait avant le raccourci
                 }
                 proof = ProofNow(s, t, engine, "jeuv3.exe"); Equal(true, s.LastLaunch("jeuv3.exe").Locked); Equal(0UL, engine.LauncherOf("jeuv3.exe").Held); // le second est verrouillé, pas le premier
-                if (longAgo) { Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); True(proof.Next.Contains("launcherv3 était déjà ouvert quand tu as pris le raccourci") && proof.Next.Contains("Ferme complètement launcherv3"), proof.Sentence); }
+                if (longAgo) { Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); True(proof.Next.Contains("launcherv3 était déjà ouvert quand tu as demandé le verrou") && proof.Next.Contains("Ferme complètement launcherv3"), proof.Sentence); }
                 else Equal(Verdict.Waiting, proof.Verdict);
                 File.WriteAllText(signal + 1, "");
                 Equal(all, Escapes(report).Single()[1]); // le jeu s'échappe : c'est exactement ce qui ne doit pas être caché
                 proof = ProofNow(s, t, engine, "jeuv3.exe");
                 // Ouverts à moins de cinq secondes d'écart, on ne sait plus lequel des deux le raccourci a verrouillé.
                 Equal(longAgo ? "Sans verrou" : "Pas de preuve", proof.Word); Equal(longAgo ? Verdict.Problem : Verdict.Waiting, proof.Verdict); True(!proof.How.Contains("avec le verrou"), proof.How);
-                if (longAgo) True(proof.Next.Contains("launcherv3 était déjà ouvert quand tu as pris le raccourci"), proof.Sentence);
+                if (longAgo) True(proof.Next.Contains("launcherv3 était déjà ouvert quand tu as demandé le verrou"), proof.Sentence);
                 KillAll("launcherv3"); // il se ferme, puis le jeu aussi : ce qui s'est passé reste affiché
                 if (longAgo) { Equal(proof.Sentence, ProofNow(s, t, engine, "jeuv3.exe").Sentence); KillAll("jeuv3"); Equal(proof.Sentence, ProofNow(s, t, engine, "jeuv3.exe").Sentence); }
                 KillAll("jeuv3"); File.Delete(signal + 1);
@@ -2193,7 +2193,7 @@ namespace ProcessLight.Tests
                 Equal(Verdict.Waiting, proof.Verdict); True(proof.Next.StartsWith("Tu as changé la règle depuis."), proof.Sentence);
             }
             proof = seen(5, RuleStore.LockLate, 0xFFFC);
-            Equal("Sans verrou", proof.Word); True(proof.Next.Contains("BSG était déjà ouvert quand tu as pris le raccourci"), proof.Sentence);
+            Equal("Sans verrou", proof.Word); True(proof.Next.Contains("BSG était déjà ouvert quand tu as demandé le verrou"), proof.Sentence);
             // Né hors du groupe : ses cœurs sont inconnus, et le programme qui l'a démarré est nommé, espaces compris.
             proof = seen(5, RuleStore.LockOutside + " Service du jeu.exe", 0);
             Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); Equal("Rien", proof.Seen); True(proof.How.Contains("par Service du jeu.exe, hors du verrou de BSG"), proof.How);
@@ -2248,26 +2248,26 @@ namespace ProcessLight.Tests
             foreach (string id in new[] { "riot", "xbox" }) { ui.Select("jeu" + id + ".exe"); press("Sans cœur 0"); Equal(true, Part<RadioButton>(ui, "ViaLauncher").IsChecked); Equal(false, shown("LockPane")); }
             ui.Select("jeupage.exe"); press("Sans cœur 0"); Part<RadioButton>(ui, "ViaLauncher").IsChecked = true;
             press("BSG"); True(text("LauncherText").StartsWith("Enregistre : ProcessLight réglera BSG"), text("LauncherText"));
-            option.IsChecked = true; True(text("LauncherText").StartsWith("Enregistre, puis crée le raccourci sur le Bureau"), text("LauncherText")); Equal(false, shown("MakeShortcut"));
+            option.IsChecked = true; True(text("LauncherText").StartsWith("Enregistre, puis ouvre BSG d'ici"), text("LauncherText")); Equal(false, shown("OpenLauncher")); Equal(false, shown("MakeShortcut"));
             Equal(0, s.All().Count); // rien n'est enregistré, et aucun vrai launcher n'a été touché
 
-            // Règle verrouillée d'un faux launcher : la marche à suivre, puis le raccourci.
+            // Règle verrouillée d'un faux launcher : un bouton l'ouvre, et aucun raccourci n'est proposé ni créé.
+            Action offered = delegate { Equal(true, shown("OpenLauncher")); Equal("Ouvrir launcherpage avec le verrou", (string)Part<Button>(ui, "OpenLauncher").Content); Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher")); };
+            Func<bool> ready = () => Part<Button>(ui, "OpenLauncher").IsEnabled;
             s.Save(LauncherRule("jeupage.exe", "Jeu page", t.WithoutCore0, "launcherpage.exe")); engine.Tick(); again();
-            Equal(true, option.IsChecked); Equal(true, shown("MakeShortcut")); Equal(false, shown("UseLauncher"));
-            True(text("LauncherText").Contains("seulement avec le raccourci") && text("LauncherText").Contains(Proof.Quote("Jeu page (ProcessLight)")), text("LauncherText"));
-            Press(Part<Button>(ui, "MakeShortcut"));
-            string link = Path.Combine(Desktop(watch), "Jeu page (ProcessLight).lnk"), launcher = Role("launcherpage.exe", "--dormir", "20");
-            True(File.Exists(link), "raccourci sur le Bureau d'essai"); True(text("Status").EndsWith("Il ouvre " + launcher), text("Status"));
+            Equal(true, option.IsChecked); offered(); Equal(true, ready());
+            True(text("LauncherText").StartsWith("Ouvre launcherpage avec ce bouton"), text("LauncherText"));
+            Role("launcherpage.exe", "--dormir", "20");
 
             // Ouvert normalement : pas de verrou, et la page le dit encore.
             Process plain = Fake("launcherpage.exe", "--dormir 20"); engine.Tick(); again();
-            Equal(true, shown("MakeShortcut")); True(text("LauncherText").Contains("seulement avec le raccourci"), text("LauncherText")); plain.Kill(); plain.WaitForExit(2000);
+            offered(); Equal(false, ready()); True(text("LauncherText").Contains("Ferme-le complètement, même près de l'horloge"), text("LauncherText")); Equal(false, watch.Launchers.Single().Ready); plain.Kill(); plain.WaitForExit(2000);
 
-            // Il réclame les droits administrateur : reprendre le raccourci n'y changera rien, la page ne le propose donc plus, même une fois tout fermé.
+            // Il réclame les droits administrateur : le rouvrir n'y changera rien, la page ne le propose donc plus, même une fois tout fermé.
             Action admin = delegate
             {
                 engine.Tick(); again();
-                Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher"));
+                Equal(false, shown("OpenLauncher")); Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher")); Equal(false, watch.Launchers.Single().Ready);
                 True(text("LauncherText").StartsWith("launcherpage réclame les droits administrateur, que ProcessLight ne demande jamais") && text("LauncherText").EndsWith("Éteins « Verrouiller ces cœurs », puis enregistre."), text("LauncherText"));
                 True(text("ProofWord") != "Identique" && text("ProofWord") != "Identique au lancement", text("ProofWord"));
             };
@@ -2275,15 +2275,113 @@ namespace ProcessLight.Tests
             Thread.Sleep(50); File.WriteAllText(note, Topology.Hex(t.WithoutCore0) + " echec 100740");
             plain = Fake("launcherpage.exe", "--dormir 20"); admin(); Equal("Sans verrou", text("ProofWord"));
             plain.Kill(); plain.WaitForExit(2000); admin();
-            File.Delete(note); engine.Tick(); again(); Equal(true, shown("MakeShortcut"));
-            using (Process p = Process.Start(new ProcessStartInfo(link) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized })) { }
-            WaitFor("launcherpage", 1); engine.Tick(); again();
-            Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher")); Equal("Lance le jeu depuis launcherpage, comme d'habitude.", text("LauncherText"));
+            File.Delete(note); engine.Tick(); again(); offered(); Equal(true, ready()); Equal(true, watch.Launchers.Single().Ready);
+            Press(Part<Button>(ui, "OpenLauncher"));
+            Equal(false, ready()); ui.Update(programs); Equal(false, ready()); // un second clic ouvrirait un second launcher
+            True(text("Status").StartsWith("launcherpage s'ouvre."), text("Status"));
+            Process opened = WaitFor("launcherpage", 1); engine.Tick(); again();
+            Equal(t.WithoutCore0, engine.LauncherOf("jeupage.exe").Held); Equal(1, Mine("launcherpage").Count);
+            Equal(0, Directory.GetFiles(Desktop(watch)).Length); // le Bureau n'a rien reçu
+            Equal(false, shown("OpenLauncher")); Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher")); Equal("Lance le jeu depuis launcherpage, comme d'habitude.", text("LauncherText"));
 
             // Cœurs changés pendant qu'il est verrouillé : le réglage n'est pas proposé, il ne pourrait pas tenir.
             s.Save(LauncherRule("jeupage.exe", "Jeu page", t.WithoutSmt, "launcherpage.exe", false)); engine.Tick(); again();
             Equal(false, shown("UseLauncher")); Equal("launcherpage est verrouillé sur d'autres cœurs. Ferme-le complètement, puis rouvre-le comme d'habitude.", text("LauncherText"));
             KillAll("launcherpage"); engine.Locks.Dispose(); ui.Window.Close();
+        }
+
+        /// <summary>Un PC d'essai : ses programmes installés et ses icônes sont ceux qu'on y met, jamais ceux de l'utilisateur.</summary>
+        private static LauncherFiles FakePc(RuleStore s, string name)
+        {
+            return new LauncherFiles(s) { Hives = new[] { Registry.CurrentUser }, Installed = new[] { RunKey + "\\absent", RunKey + "\\" + name }, Icons = new[] { Path.Combine(work, name + " bureau"), Path.Combine(work, name + " menu"), Path.Combine(work, name + " absent") } };
+        }
+        private static void Install(string name, string id, string value, string text) { using (RegistryKey program = Registry.CurrentUser.CreateSubKey(RunKey + "\\" + name + "\\" + id)) program.SetValue(value, text); }
+        private static string Empty(string folder, string exe) { string path = Path.Combine(Directory.CreateDirectory(Path.Combine(work, folder)).FullName, exe); File.WriteAllText(path, ""); return path; }
+
+        private static void Test_launcher_trouve_sans_le_demander()
+        {
+            RuleStore s = Store("trouve");
+            string note = Path.Combine(s.DataDirectory, "launchers.json");
+            Func<string, string> find = family => FakePc(s, "trouve").Find(family);
+            Equal(null, find("bsg")); Equal(null, find("absent")); Equal(null, find(null)); Equal(false, File.Exists(note));
+
+            // Comme l'installateur de BSG : un dossier, « \ » à la fin, et pas d'icône.
+            string bsg = Empty(@"trouve\Battlestate Games\BsgLauncher", "BsgLauncher.exe");
+            Install("trouve", "Autre logiciel", "InstallLocation", Path.Combine(work, "trouve"));
+            Install("trouve", "Reste d'une désinstallation", "InstallLocation", Path.Combine(work, @"trouve\parti"));
+            Install("trouve", "Réseau", "InstallLocation", @"\\absent\jeux");
+            Install("trouve", "Abîmé", "DisplayIcon", "C:\\a|b<c>.exe,0");
+            Equal(null, find("bsg"));
+            Install("trouve", "{B0FDA062-7581-4D67-B085-C4E7C358037F}_is1", "InstallLocation", Path.GetDirectoryName(bsg) + "\\");
+            Equal(bsg, find("bsg")); Equal(null, find("epic")); Equal(null, find("rockstar"));
+
+            // Retenu : plus besoin de chercher. Déplacé, il est cherché à nouveau.
+            Registry.CurrentUser.DeleteSubKeyTree(RunKey + "\\trouve"); Equal(bsg, find("bsg"));
+            string moved = Empty(@"trouve\ailleurs", "BsgLauncher.exe"); File.Delete(bsg); Equal(null, find("bsg"));
+            Install("trouve", "BSG", "DisplayIcon", "\"" + moved + "\",0"); Equal(moved, find("bsg"));
+            Registry.CurrentUser.DeleteSubKeyTree(RunKey + "\\trouve"); File.Delete(note);
+
+            // Seulement une icône, rangée dans un dossier du menu Démarrer, au milieu d'autres et d'une abîmée.
+            string menu = Directory.CreateDirectory(Path.Combine(work, @"trouve menu\Epic")).FullName, epic = Empty(@"trouve\epic", "EpicGamesLauncher.exe");
+            File.WriteAllText(Path.Combine(menu, "abîmé.lnk"), "x"); Shortcut.Create(menu, "Absent", Path.Combine(work, "EpicGamesLauncher.exe"), moved); Equal(null, find("epic"));
+            Shortcut.Create(menu, "Epic", epic, epic); Equal(epic, find("epic"));
+            // Le raccourci d'une version d'avant : le launcher montré à l'époque ne sera pas redemandé.
+            Shortcut.Create(Directory.CreateDirectory(Path.Combine(work, "trouve bureau")).FullName, "Escape from Tarkov", s.LaunchFile("EscapeFromTarkov.exe"), moved); Equal(moved, find("bsg"));
+
+            // « Launcher.exe » n'est celui de Rockstar que dans son dossier.
+            Install("trouve", "R", "InstallLocation", Path.GetDirectoryName(Empty(@"trouve\faux", "Launcher.exe"))); Equal(null, find("rockstar"));
+            string rockstar = Empty(@"trouve\Rockstar Games\Launcher", "Launcher.exe"); Install("trouve", "R2", "InstallLocation", Path.GetDirectoryName(rockstar)); Equal(rockstar, find("rockstar"));
+
+            // La note est abîmée : tout est retrouvé.
+            File.WriteAllText(note, "{"); Equal(epic, find("epic")); Equal(moved, find("bsg"));
+        }
+
+        private static void Test_launcher_vu_ouvert_puis_rouvert_avec_le_verrou()
+        {
+            Topology t = Topology.Detect();
+            LauncherFamily family = FreeFamily(true);
+            string name = family.Exes[0].TrimEnd('*'), launcher = Role(name + ".exe", "--dormir", "20");
+            foreach (bool seen in new[] { true, false }) // vu ouvert par le passé, ou seulement installé
+            {
+                string id = "rouvert-" + seen;
+                RuleStore s = Store(id);
+                var engine = new Engine(s, t, null, null, FakePc(s, id));
+                Watch watch = Watching(s, engine, new SteamLink(s, s.DataDirectory, null, () => false, x => false), t);
+                MainWindow ui = Ui(watch, Short(id, new FakePower()));
+                s.Save(new Rule { Exe = "jeurouvert.exe", Title = "Jeu rouvert", Protected = true, MaskValue = t.WithoutCore0, CoreLock = true, Launcher = family.Id });
+                s.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = t.WithoutCore0, CoreLock = true, AppId = 730 }); // par Steam : rien à ouvrir d'ici
+                if (seen) { Process before = Fake(name + ".exe", "--dormir 20"); engine.Tick(); before.Kill(); before.WaitForExit(2000); }
+                ui.Update(engine.Tick()); ui.Select("Discord.exe");
+
+                // Introuvable : rien ne s'ouvre, et la page du jeu dit quoi faire.
+                if (!seen)
+                {
+                    Equal(false, ui.OpenLauncher("jeurouvert.exe"));
+                    Equal("jeurouvert.exe", Part<TextBlock>(ui, "DExe").Text.Split(' ')[0]); True(Part<TextBlock>(ui, "Status").Text.StartsWith("ProcessLight n'a pas trouvé " + family.Name), Part<TextBlock>(ui, "Status").Text);
+                    Equal(0, Mine(name).Count); Install(id, "Launcher", "InstallLocation", Path.GetDirectoryName(launcher));
+                }
+
+                // Depuis le menu de l'icône, sans la fenêtre : aucun fichier demandé, aucun raccourci créé.
+                using (var menu = new System.Windows.Forms.ContextMenuStrip())
+                {
+                    menu.Items.Add("Ouvrir ProcessLight"); menu.Items.Add("Quitter");
+                    bool opened = false;
+                    for (int i = 0; i < 2; i++) Tray.List(menu.Items, watch.Launchers, exe => opened = ui.OpenLauncher(exe)); // rouvert, le menu ne répète rien
+                    Equal("Ouvrir ProcessLight, Ouvrir " + family.Name + " avec le verrou, Quitter", string.Join(", ", menu.Items.Cast<System.Windows.Forms.ToolStripItem>().Select(i => i.Text)));
+                    menu.Items[1].PerformClick(); Equal(true, opened);
+                    Equal(true, ui.OpenLauncher("jeurouvert.exe")); // un second clic trop rapide n'ouvre rien de plus
+                    WaitFor(name, 1); Thread.Sleep(500); engine.Tick();
+                    Equal(1, Mine(name).Count); Equal(t.WithoutCore0, engine.LauncherOf("jeurouvert.exe").Held);
+                    Tray.List(menu.Items, watch.Launchers, delegate { }); Equal(false, menu.Items[1].Enabled);
+                }
+                True(ProofNow(s, t, engine, "jeurouvert.exe").How.Contains("avec le verrou, jeu fermé"), "verrou constaté");
+                Equal(0, Directory.GetFiles(Desktop(watch)).Length);
+
+                // Deux jeux du même launcher : le menu dit lequel.
+                s.Save(new Rule { Exe = "jeurouvert2.exe", Title = "Autre jeu", Protected = true, MaskValue = t.WithoutSmt, CoreLock = true, Launcher = family.Id });
+                Equal("Ouvrir " + family.Name + " avec le verrou (Autre jeu), Ouvrir " + family.Name + " avec le verrou (Jeu rouvert)", string.Join(", ", watch.Launchers.Select(l => l.Text)));
+                KillAll(name); engine.Locks.Dispose(); ui.Window.Close();
+            }
         }
 
         // ---- Demandé / Constaté ----
@@ -4080,7 +4178,7 @@ namespace ProcessLight.Tests
             ui.Select("EscapeFromTarkov.exe"); ui.Update(programs); Capture(ui, folder, "4-jeu-sans-regle");
             store.Save(new Rule { Exe = "EscapeFromTarkov.exe", Title = "Escape from Tarkov", Protected = true, MaskValue = t.WithoutCore0, Launcher = "bsg" });
             ui.Select("EscapeFromTarkov.exe"); ui.Update(programs); Capture(ui, folder, "4-jeu-launcher-ferme");
-            // Le verrou d'un launcher : choisi, à ouvrir avec le raccourci, posé, pris par un autre jeu, puis refusé.
+            // Le verrou d'un launcher : choisi, à ouvrir depuis la page, posé, pris par un autre jeu, puis refusé.
             var states = (Dictionary<string, LauncherStatus>)typeof(Engine).GetField("launchers", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(watch.Engine);
             ProgramEntry tarkov = programs[1];
             Action<LauncherStatus, string> showLock = delegate(LauncherStatus status, string name) { if (status == null) states.Remove(tarkov.Exe); else { status.ReadAt = DateTime.Now; states[tarkov.Exe] = status; } ui.Update(programs); Capture(ui, folder, name); };

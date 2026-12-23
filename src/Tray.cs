@@ -24,7 +24,7 @@ namespace ProcessLight
         /// <summary>Où mène un clic sur la dernière notification.</summary>
         private Action follow = delegate { };
 
-        public Tray(Action open, Action<Alert> openAlert, Func<bool> updateReady, Action openUpdate, Action quit)
+        public Tray(Action open, Action<Alert> openAlert, Func<bool> updateReady, Action openUpdate, Func<List<LockedLauncher>> launchers, Action<string> openLauncher, Action quit)
         {
             this.openAlert = openAlert;
             icon.MouseClick += delegate(object sender, Forms.MouseEventArgs e) { if (e.Button == Forms.MouseButtons.Left) open(); };
@@ -39,10 +39,23 @@ namespace ProcessLight
                 problem.Visible = current.Count > 0;
                 problem.Text = current.Count == 1 ? "Voir le problème" : "Voir les " + current.Count + " problèmes";
                 update.Visible = updateReady();
+                List(menu.Items, launchers(), openLauncher);
             };
             icon.ContextMenuStrip = menu;
             Show(current, current);
             icon.Visible = true;
+        }
+
+        /// <summary>Met les launchers verrouillés juste sous « Ouvrir ProcessLight », à la place de ceux de la fois d'avant.</summary>
+        public static void List(Forms.ToolStripItemCollection items, List<LockedLauncher> launchers, Action<string> open)
+        {
+            foreach (Forms.ToolStripItem old in items.Cast<Forms.ToolStripItem>().Where(i => i.Tag is LockedLauncher).ToList()) { items.Remove(old); old.Dispose(); }
+            int at = 1;
+            foreach (LockedLauncher launcher in launchers)
+            {
+                string exe = launcher.Exe;
+                items.Insert(at++, new Forms.ToolStripMenuItem(launcher.Text.Replace("&", "&&"), null, delegate { open(exe); }) { Enabled = launcher.Ready, Tag = launcher });
+            }
         }
 
         /// <summary>Met l'icône en accord avec les problèmes en cours, et annonce les nouveaux en une seule notification.</summary>

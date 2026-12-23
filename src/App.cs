@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -101,22 +102,29 @@ namespace ProcessLight
 
         private static object Shell() { return Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); }
 
+        public sealed class Link { public string File, Target, Arguments; }
+
         /// <summary>Raccourcis de ce dossier qui passent par un fichier de lancement de ProcessLight, même renommés.</summary>
         public static List<string> Find(string folder, string launchDirectory)
         {
-            var found = new List<string>();
-            string[] links = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.lnk") : new string[0];
-            if (links.Length == 0) return found;
+            return Read(Directory.Exists(folder) ? Directory.GetFiles(folder, "*.lnk") : new string[0]).Where(l => l.Target.StartsWith(launchDirectory + "\\", StringComparison.OrdinalIgnoreCase)).Select(l => l.File).ToList();
+        }
+
+        /// <summary>Ce qu'ouvrent ces raccourcis. Ceux qui sont abîmés n'ouvrent déjà plus rien : ils sont laissés de côté.</summary>
+        public static List<Link> Read(ICollection<string> links)
+        {
+            var found = new List<Link>();
+            if (links.Count == 0) return found;
             dynamic shell = Shell();
             try
             {
                 foreach (string link in links)
-                {
-                    string target;
-                    try { target = shell.CreateShortcut(link).TargetPath; }
-                    catch (COMException) { continue; } // abîmé : il n'ouvre déjà plus rien
-                    if (target != null && target.StartsWith(launchDirectory + "\\", StringComparison.OrdinalIgnoreCase)) found.Add(link);
-                }
+                    try
+                    {
+                        dynamic shortcut = shell.CreateShortcut(link);
+                        found.Add(new Link { File = link, Target = (string)shortcut.TargetPath ?? "", Arguments = (string)shortcut.Arguments ?? "" });
+                    }
+                    catch (COMException) { }
             }
             finally { Marshal.FinalReleaseComObject(shell); }
             return found;
@@ -232,7 +240,7 @@ namespace ProcessLight
                     }
                 }
                 var link = new SteamLink(store, dataDir, steam);
-                Run(new Watch(store, new Engine(store, topology, steam, new OtherLibraries()), link, topology, journal), background, wake, updater, autoStart);
+                Run(new Watch(store, new Engine(store, topology, steam, new OtherLibraries(), LauncherFiles.OfThisPc(store)), link, topology, journal), background, wake, updater, autoStart);
                 GC.KeepAlive(mutex);
             }
             if (updater.Installed)
@@ -284,7 +292,7 @@ namespace ProcessLight
             main.UpdateInstalled += quit; // Main ouvre ensuite la nouvelle version
             main.Quit += quit;
 
-            using (var tray = new Tray(open, alert => { open(); main.Open(alert); }, () => updater.Available != null, delegate { open(); main.OpenUpdate(); }, quit))
+            using (var tray = new Tray(open, alert => { open(); main.Open(alert); }, () => updater.Available != null, delegate { open(); main.OpenUpdate(); }, () => watch.Launchers, exe => { if (!main.OpenLauncher(exe)) open(); }, quit))
             {
                 bool busy = false, first = true;
                 var timer = new DispatcherTimer(DispatcherPriority.Background);

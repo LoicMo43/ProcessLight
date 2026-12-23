@@ -4,6 +4,15 @@ using System.Linq;
 
 namespace ProcessLight
 {
+    public sealed class LockedLauncher
+    {
+        /// <summary>Le jeu dont la règle verrouille ce launcher.</summary>
+        public string Exe;
+        public string Text;
+        /// <summary>Il est fermé, et rien ne dit que Windows refusera le verrou.</summary>
+        public bool Ready;
+    }
+
     /// <summary>
     /// Un passage de surveillance, fenêtre ouverte ou fermée : Steam, les programmes ouverts, puis ce qu'il faut signaler.
     /// Une étape qui échoue est notée dans le journal et n'empêche pas les suivantes.
@@ -98,6 +107,21 @@ namespace ProcessLight
             return found;
         }
 
+        /// <summary>Launchers à ouvrir avec leur verrou, pour le menu de l'icône près de l'horloge.</summary>
+        public List<LockedLauncher> Launchers
+        {
+            get
+            {
+                List<Rule> locked = Store.All().Where(r => r.Locks && !r.UsesSteam && !Store.Outdated(r)).ToList();
+                return locked.Select(delegate(Rule r)
+                {
+                    LauncherStatus state = Engine.LauncherOf(r.Exe);
+                    // Deux jeux du même launcher peuvent avoir des cœurs différents : on dit alors pour lequel on l'ouvre.
+                    return new LockedLauncher { Exe = r.Exe, Text = Proof.OpenLocked(r) + (locked.Count(o => o.LauncherKey == r.LauncherKey) > 1 ? " (" + r.Title + ")" : ""), Ready = state != null && state.CanOpen };
+                }).ToList();
+            }
+        }
+
         // ---- ProcessLight lui-même ----
 
         /// <summary>Un problème constaté en dehors d'un passage. Il est montré et annoncé comme les autres.</summary>
@@ -115,6 +139,7 @@ namespace ProcessLight
                 add("Windows refuse de dire où est Steam", Engine.Steam.RegistryError);
                 add("ProcessLight n'arrive pas à lire la liste des jeux installés", Engine.Folders.LastError);
                 add("ProcessLight n'arrive pas à préparer ou à relire le verrou des launchers", Engine.Locks.LastError);
+                add("ProcessLight n'arrive pas à retenir où sont tes launchers", Engine.Files.LastError);
                 foreach (var refused in Store.LaunchErrors) add("Le fichier de lancement de " + refused.Key + " n'a pas pu être écrit", refused.Value);
                 add("Les cœurs d'origine des applis réglées n'ont pas pu être notés", Engine.OriginalsError);
                 add("Les cœurs reçus par " + Engine.HeritageGame + " n'ont pas pu être notés", Engine.HeritageError);
