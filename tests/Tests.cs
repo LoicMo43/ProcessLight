@@ -52,6 +52,7 @@ namespace ProcessLight.Tests
 
             if (args.Length >= 2 && args[0] == "--verifier-steam") return CheckRealConfig(args[1]);
 
+            DropDebugRight();
             work = Path.Combine(Path.GetDirectoryName(self), "essais é (x86) " + Process.GetCurrentProcess().Id);
             Directory.CreateDirectory(work);
             try
@@ -73,6 +74,25 @@ namespace ProcessLight.Tests
                 Registry.CurrentUser.DeleteSubKeyTree(RunKey, false);
                 Directory.Delete(work, true);
             }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct OneRight { public uint Count, Id, IdHigh, State; }
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool AdjustTokenPrivileges(IntPtr token, bool all, ref OneRight right, int size, IntPtr former, IntPtr formerSize);
+
+        /// <summary>
+        /// ProcessLight tourne sans droits d'administrateur. Les machines de GitHub les donnent tous, et .NET active alors le droit de débogage,
+        /// qui passe outre les refus simulés ici. Il est retiré pour de bon à ce programme et à ceux qu'il ouvre. Sans effet s'il ne l'a pas.
+        /// </summary>
+        private static void DropDebugRight()
+        {
+            IntPtr token;
+            var debug = new OneRight { Count = 1, Id = 20, State = 4 }; // SeDebugPrivilege, SE_PRIVILEGE_REMOVED
+            if (!OpenProcessToken(Process.GetCurrentProcess().Handle, 0x20, out token) || !AdjustTokenPrivileges(token, false, ref debug, 0, IntPtr.Zero, IntPtr.Zero))
+                throw new System.ComponentModel.Win32Exception();
         }
 
         // ---- Masques ----
@@ -410,7 +430,7 @@ namespace ProcessLight.Tests
 
         private static void Test_seul_le_bon_Launcher_exe_est_regle()
         {
-            Topology t = Topology.Detect();
+            Topology t = Topology.Detect(); // des masques qui existent dès 4 threads
             RuleStore s = Store("launchers-homonymes");
             var engine = new Engine(s, t);
             string home = Path.Combine(work, @"Rockstar Games\Launcher\Launcher.exe"), mine = Path.Combine(work, @"Mon jeu\Launcher.exe"), tool = Path.Combine(work, @"Outil\Launcher.exe");
@@ -424,18 +444,18 @@ namespace ProcessLight.Tests
             masks(3, 0xC, t.All);
             Equal(LauncherState.Applied, engine.LauncherOf("jeurockstar.exe").State); Equal(LauncherState.Applied, engine.LauncherOf("monjeu.exe").State);
             // Une règle d'appli vise un fichier précis, pas tous ceux qui portent ce nom.
-            s.Save(new Rule { Exe = "Launcher.exe", Title = "Outil", MaskValue = 0x30, File = tool });
-            masks(3, 0xC, 0x30);
+            s.Save(new Rule { Exe = "Launcher.exe", Title = "Outil", MaskValue = 6, File = tool });
+            masks(3, 0xC, 6);
             ProgramEntry seen = engine.Tick().Single(e => e.Exe == "Launcher.exe");
             Equal(Kind.Normal, seen.Kind); Equal(1, seen.Count); Equal(1, seen.Masks.Count); Equal(ApplyResult.Applied, seen.Applied.Value); Equal(tool, seen.File);
 
             List<Returned> back;
             engine.Delete(new[] { "monjeu.exe" }, out back);
             Equal(chosen.Id, back.Single().Program.Pid);
-            masks(3, t.All, 0x30);
+            masks(3, t.All, 6);
             // Enregistrée sans emplacement, par exemple dans un fichier reçu : tous les autres, mais jamais le launcher de Rockstar.
-            s.Save(new Rule { Exe = "Launcher.exe", Title = "Outil", MaskValue = 0x30 });
-            masks(3, 0x30, 0x30);
+            s.Save(new Rule { Exe = "Launcher.exe", Title = "Outil", MaskValue = 6 });
+            masks(3, 6, 6);
             engine.Delete(new[] { "Launcher.exe" }, out back);
             Equal(2, back.Count); masks(3, t.All, t.All);
             s.Delete("jeurockstar.exe"); masks(t.All, t.All, t.All);
