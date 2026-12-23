@@ -77,14 +77,9 @@ namespace ProcessLight
             foreach (ulong mask in wanted) if (!groups.ContainsKey(mask)) groups[mask] = new Series();
             foreach (var g in groups.ToList())
             {
-                int empty = 0;
-                foreach (JobHandle job in g.Value.Jobs)
-                {
-                    List<int> inside = Inside(job, g.Key);
-                    if (inside.Count == 0) empty++;
-                    foreach (int pid in inside) members[pid] = g.Key;
-                }
-                if (wanted.Contains(g.Key)) for (; empty < Spare && LastError == null; empty++) Prepare(g.Key, g.Value);
+                int empty = g.Value.Jobs.Count(job => IsEmpty(job, g.Key));
+                // Un groupe qu'on découvre peut déjà être occupé : le verrou l'a créé lui-même, faute de place dans les nôtres.
+                if (wanted.Contains(g.Key)) while (empty < Spare && LastError == null) { if (Prepare(g.Key, g.Value) && IsEmpty(g.Value.Jobs.Last(), g.Key)) empty++; }
                 else if (empty == g.Value.Jobs.Count) // plus de règle, et plus personne dedans
                 {
                     Close(g.Value);
@@ -93,18 +88,28 @@ namespace ProcessLight
             }
         }
 
-        private void Prepare(ulong mask, Series series)
+        /// <summary>Relit ce groupe, et retient les programmes qui y sont.</summary>
+        private bool IsEmpty(JobHandle job, ulong mask)
+        {
+            List<int> inside = Inside(job, mask);
+            foreach (int pid in inside) members[pid] = mask;
+            return inside.Count == 0;
+        }
+
+        private bool Prepare(ulong mask, Series series)
         {
             string name = @"Local\" + nameOf(mask) + "." + (series.Jobs.Count + 1);
             using (JobHandle full = CreateJobObject(IntPtr.Zero, name))
             {
                 bool exists = Marshal.GetLastWin32Error() == AlreadyExists; // créé à l'instant par le verrou lui-même : ses limites sont les siennes
-                if (full.IsInvalid) { Refused(); return; }
+                if (full.IsInvalid) { Refused(); return false; }
                 var limits = new BasicLimits { Flags = LimitAffinity, Affinity = new UIntPtr(mask) };
-                if (!exists && !SetInformationJobObject(full, BasicLimitInformation, ref limits, Marshal.SizeOf(typeof(BasicLimits)))) { Refused(); return; }
+                if (!exists && !SetInformationJobObject(full, BasicLimitInformation, ref limits, Marshal.SizeOf(typeof(BasicLimits)))) { Refused(); return false; }
                 // Celui qu'on garde ne permet ni de changer le groupe, ni de fermer ce qu'il contient.
                 JobHandle kept = OpenJobObject(QueryOnly, false, name);
-                if (kept.IsInvalid) Refused(); else series.Jobs.Add(kept);
+                if (kept.IsInvalid) { Refused(); return false; }
+                series.Jobs.Add(kept);
+                return true;
             }
         }
 

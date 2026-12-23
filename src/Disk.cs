@@ -30,6 +30,16 @@ namespace ProcessLight
 
         public static string Read(string path, Encoding encoding = null) { return Insist(() => File.ReadAllText(path, encoding ?? Utf8)); }
 
+        /// <summary>Un fichier que l'invite de commandes peut réécrire au même instant : le lire ne doit pas l'en empêcher, sinon ce qu'elle note est perdu.</summary>
+        public static string ReadLive(string path)
+        {
+            return Insist(delegate
+            {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream, Utf8)) return reader.ReadToEnd();
+            });
+        }
+
         public static byte[] ReadBytes(string path) { return Insist(() => File.ReadAllBytes(path)); }
 
         public static void Write(string path, string content, Encoding encoding = null) { Write(path, (encoding ?? Utf8).GetBytes(content)); }

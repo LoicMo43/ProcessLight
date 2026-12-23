@@ -42,6 +42,11 @@ namespace ProcessLight
         /// <summary>Un jeu protégé peut changer ses cœurs lui-même : ce qui a été noté au départ ne dit rien de la suite.</summary>
         private const string NotReread = ", pas relu pendant la partie";
 
+        /// <summary>Ajouté par src\verrou aux numéros d'erreur de Windows.</summary>
+        private const int FromLock = 100000;
+        /// <summary>LaunchTrace.LockRefusal d'un programme qui réclame les droits administrateur : aucun essai de plus n'y changera rien.</summary>
+        internal const int NeedsAdmin = FromLock + 740;
+
         /// <summary>Le verrou se pose à l'ouverture du launcher, et seulement par le raccourci.</summary>
         private static string Reopen(Rule rule) { return "Ferme complètement " + rule.LauncherName + ", puis ouvre-le avec le raccourci " + Quote(Shortcut.NameOf(rule.Title)) + "."; }
 
@@ -117,12 +122,11 @@ namespace ProcessLight
         /// <param name="again">La même chose en deux mots, une fois le programme du verrou remis en place.</param>
         private static string WithoutLock(string effect, int? refusal, string start, string again)
         {
-            const int fromLock = 100000, needsAdmin = 740; // src\verrou ajoute le premier aux numéros d'erreur de Windows
             if (!refusal.HasValue) return effect + start;
             // Tout autre numéro : l'invite de commandes n'a pas pu l'ouvrir, ou sa taille n'est pas la bonne.
-            if (refusal < fromLock) return effect + "Le programme du verrou est absent, abîmé ou bloqué, peut-être par un antivirus. Quitte ProcessLight et rouvre-le pour le remettre, puis " + again;
-            string reason = refusal == fromLock ? "il l'accepte, mais ne l'applique pas" : new Win32Exception(refusal.Value - fromLock).Message.TrimEnd('.');
-            return effect + "Windows a refusé le verrou : " + reason + ". " + (refusal == fromLock + needsAdmin ? "ProcessLight ne demande jamais ces droits : le verrou ne peut pas marcher ici." : start);
+            if (refusal < FromLock) return effect + "Le programme du verrou est absent, abîmé ou bloqué, peut-être par un antivirus. Quitte ProcessLight et rouvre-le pour le remettre, puis " + again;
+            string reason = refusal == FromLock ? "il l'accepte, mais ne l'applique pas" : new Win32Exception(refusal.Value - FromLock).Message.TrimEnd('.');
+            return effect + "Windows a refusé le verrou : " + reason + ". " + (refusal == NeedsAdmin ? "ProcessLight ne demande jamais ces droits : le verrou ne peut pas marcher ici." : start);
         }
 
         /// <summary>Le launcher est relu, pas le jeu : le constat est ce que le jeu a reçu de lui, noté quand on l'a vu démarrer.</summary>
@@ -132,42 +136,60 @@ namespace ProcessLight
             if (rule.LauncherKey == null) return Problem("Sans effet", Nothing, name + " n'est pas réglé par ProcessLight", "Cette règle ne sert à rien tant que le jeu passe par " + name + ".");
 
             bool open = game.Count > 0, taken = launcher != null && launcher.State == LauncherState.UsedByOtherGame;
-            string received = last == null ? null : (last.Locked ? "Lancé " + At(last.When) + " avec le verrou" : "Hérité de " + name + " " + At(last.When) + (last.LockUnseen ? ", verrou pas constaté" : rule.Locks ? " sans le verrou" : "")) + NotReread;
-            // Verrouillé sans l'avoir demandé, à cause du raccourci d'un autre jeu : les cœurs sont bien ceux de la règle, et c'est dit.
-            bool right = last != null && last.Mask == wanted && (last.Locked == rule.Locks || (last.Locked && !ChangedSince(rule, last)));
+            Proof played = last == null ? null : OfPlayed(rule, last, wanted, taken);
 
             // Le jeu garde les cœurs reçus à son démarrage, que le launcher soit encore ouvert ou non.
             // La note porte l'heure exacte de départ : à une milliseconde près, c'est une autre partie.
-            if (open && last != null && Math.Abs((game.Started - last.When).TotalMilliseconds) < 1 && (launcher == null || !launcher.GameFromElsewhere))
-            {
-                if (right) return SameAtLaunch(Topology.List(wanted), received);
-                string again = rule.Locks ? Reopen(rule) : taken ? "Pour ce jeu, " + SeeLaunch : "Relance le jeu depuis " + name + ".";
-                if (ChangedSince(rule, last)) return Wait(Topology.List(last.Mask), received, "Tu as changé " + (last.Mask == wanted ? "la règle" : "les cœurs") + " depuis. " + again);
-                if (last.Mask != wanted) return Problem("Différent", Topology.List(last.Mask), received, again);
-                return last.LockUnseen ? new Proof(Verdict.Waiting, NoProof, Topology.List(wanted), received, again)
-                    : Problem("Sans verrou", Topology.List(wanted), received, WithoutLock("Le jeu a démarré avec ces cœurs, mais il peut en reprendre d'autres. ", last.LockRefusal, again, "recommence avec le raccourci."));
-            }
-            bool lastWasRight = !open && right;
+            if (open && last != null && Math.Abs((game.Started - last.When).TotalMilliseconds) < 1 && (launcher == null || !launcher.GameFromElsewhere || last.Mask == 0)) return played;
+            bool lastWasRight = !open && last != null && played.Verdict == Verdict.Same;
+            string late = name + " était déjà ouvert quand tu as pris le raccourci, et le verrou ne se pose qu'à l'ouverture. " + Reopen(rule);
 
             if (launcher == null || launcher.Masks.Count == 0)
             {
                 if (open) return Wait(Nothing, "Aucune trace pour le jeu ouvert", rule.Locks ? Reopen(rule) : "Relance-le depuis " + name + " pendant que ProcessLight tourne.");
                 if (taken) return Wait(Nothing, name + " est fermé et réservé à " + launcher.OtherGame, "Pour ce jeu, " + SeeLaunch);
-                return lastWasRight ? SameAtLaunch(Topology.List(wanted), received) : Wait(Nothing, name + " est fermé", "Ouvre " + name + (rule.Locks ? " avec le raccourci " + Quote(Shortcut.NameOf(rule.Title)) : "") + " pendant que ProcessLight tourne, puis lance le jeu.");
+                if (launcher != null && launcher.LockRefusal.HasValue) return Wait(Nothing, name + " est fermé, et n'a pas eu le verrou la dernière fois", WithoutLock("", launcher.LockRefusal, Reopen(rule), "recommence avec le raccourci."));
+                // La partie finie, on revient souvent ici pour savoir ce qu'elle a donné : un verrou manqué reste affiché jusqu'à la suivante.
+                return lastWasRight || (last != null && rule.Locks && !ChangedSince(rule, last)) ? played : Wait(Nothing, name + " est fermé", "Ouvre " + name + (rule.Locks ? " avec le raccourci " + Quote(Shortcut.NameOf(rule.Title)) : "") + " pendant que ProcessLight tourne, puis lance le jeu.");
             }
 
             string seen = Cores(launcher.Masks), how = "Sur " + name + ", relu " + At(launcher.ReadAt);
             bool locked = launcher.Held != 0;
             if (taken) return Problem("Différent", seen, "Sur " + name + (locked ? ", verrouillé" : ", réglé") + (launcher.OtherGame == null ? " sur d'autres cœurs" : " pour " + launcher.OtherGame), "Pour ce jeu, " + SeeLaunch);
             if (launcher.LockRefusal.HasValue) return Problem("Sans verrou", seen, how, WithoutLock("Un jeu lancé depuis " + name + " peut reprendre d'autres cœurs. ", launcher.LockRefusal, Reopen(rule), "recommence avec le raccourci."));
+            if (launcher.OpenedBefore) return launcher.Unlocked ? Problem("Sans verrou", seen, how, "Un jeu lancé depuis " + name + " peut reprendre d'autres cœurs. " + late) : Wait(seen, "Sur " + name + ", verrou pas constaté", late);
             if (launcher.State == LauncherState.Denied) return Problem("Refusé", seen, how, "Windows refuse de régler " + name + ", sans doute parce qu'il tourne en administrateur : " + SeeLaunch);
             if (launcher.State == LauncherState.Overridden) return Problem("Différent", seen, how, OtherTool);
 
             if (rule.Locks && !locked && !open) return Wait(seen, "Sur " + name + ", verrou pas constaté", Reopen(rule));
-            if (lastWasRight) return SameAtLaunch(Topology.List(wanted), received);
+            if (lastWasRight) return played;
             if (!open) return Wait(seen, "Sur " + name + (locked ? " avec le verrou" : "") + ", jeu fermé", "Lance le jeu depuis " + name + ".");
             if (launcher.GameIsOlder) return Wait(seen, "Sur " + name + ", mais le jeu était déjà ouvert", rule.Locks && !locked ? Reopen(rule) : "Relance le jeu pour qu'il prenne ces cœurs.");
             return new Proof(Verdict.Waiting, NoProof, seen, "Sur " + name + ", mais son lien avec le jeu n'a pas été vu", LookAtLoad);
+        }
+
+        /// <summary>Ce qui a été noté au démarrage d'une partie, en cours ou finie.</summary>
+        private static Proof OfPlayed(Rule rule, LaunchTrace last, ulong wanted, bool taken)
+        {
+            string name = rule.LauncherName, seen = last.Mask == 0 ? Nothing : Topology.List(last.Mask);
+            string received = last.Outside ? "Démarré " + At(last.When) + (last.Elsewhere == null ? "" : " par " + last.Elsewhere + ",") + " hors du verrou de " + name
+                : last.Mask == 0 ? "Démarré " + At(last.When) + " sans le verrou"
+                : (last.Locked ? "Lancé " + At(last.When) + " avec le verrou" : "Hérité de " + name + " " + At(last.When) + (last.LockUnseen ? ", verrou pas constaté" : rule.Locks ? " sans le verrou" : "")) + NotReread;
+            // Verrouillé sans l'avoir demandé, à cause du raccourci d'un autre jeu : les cœurs sont bien ceux de la règle, et c'est dit.
+            if (last.Mask == wanted && (last.Locked == rule.Locks || (last.Locked && !ChangedSince(rule, last)))) return SameAtLaunch(seen, received);
+
+            string again = rule.Locks ? Reopen(rule) : taken ? "Pour ce jeu, " + SeeLaunch : "Relance le jeu depuis " + name + ".";
+            if (ChangedSince(rule, last)) return Wait(seen, received, "Tu as changé " + (last.Mask == wanted || last.Mask == 0 ? "la règle" : "les cœurs") + " depuis. " + again);
+            if (last.Outside)
+            {
+                string properly = "ance-le depuis " + name + ", ouvert avec le raccourci " + Quote(Shortcut.NameOf(rule.Title)) + ".";
+                return Problem("Sans verrou", seen, received, last.Elsewhere != null && Catalog.IsLauncher(last.Elsewhere) ? "L" + properly
+                    : "Si tu l'as lancé depuis " + name + ", un autre programme le démarre à sa place : le verrou ne peut pas marcher. Sinon, l" + properly);
+            }
+            if (last.Mask != wanted && last.Mask != 0) return Problem("Différent", seen, received, again);
+            if (last.LockUnseen) return new Proof(Verdict.Waiting, NoProof, seen, received, again);
+            if (last.LockLate) again = name + " était déjà ouvert quand tu as pris le raccourci. " + again;
+            return Problem("Sans verrou", seen, received, WithoutLock(last.Mask == 0 ? "" : "Le jeu a démarré avec ces cœurs, mais il peut en reprendre d'autres. ", last.LockRefusal, again, "recommence avec le raccourci."));
         }
 
         /// <summary>Threads courts : le constat est la valeur que Windows annonce en vigueur, pas celle qu'on vient d'écrire.</summary>

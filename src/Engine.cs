@@ -45,8 +45,12 @@ namespace ProcessLight
         public string OtherGame;
         /// <summary>Cœurs auxquels un verrou constaté tient tout ce launcher ; 0 sinon.</summary>
         public ulong Held;
-        /// <summary>Le raccourci a ouvert ce launcher sans obtenir le verrou : le numéro qu'il a noté (LaunchTrace.LockRefusal). Sinon null.</summary>
+        /// <summary>Le raccourci a ouvert ce launcher sans obtenir le verrou : le numéro qu'il a noté (LaunchTrace.LockRefusal). Gardé après sa fermeture, tant que rien de plus récent n'est arrivé. Sinon null.</summary>
         public int? LockRefusal;
+        /// <summary>Le raccourci a été pris alors que ce launcher était déjà ouvert : le verrou ne se pose qu'à l'ouverture.</summary>
+        public bool OpenedBefore;
+        /// <summary>Il est sûr que ce launcher n'a pas le verrou : ouvert sous les yeux de ProcessLight, et dans aucun groupe.</summary>
+        public bool Unlocked;
         /// <summary>Le jeu tournait déjà quand le launcher a été réglé : il faut le relancer.</summary>
         public bool GameIsOlder;
         /// <summary>Un processus du jeu a démarré sous nos yeux sans venir du launcher réglé.</summary>
@@ -140,6 +144,8 @@ namespace ProcessLight
         private long lastTime;
         private readonly Dictionary<string, Tracked> tracked = new Dictionary<string, Tracked>();
         private readonly Dictionary<int, string> steamNames = new Dictionary<int, string>();
+        /// <summary>Jeux vus sans leur verrou au passage d'avant. Il en faut deux pour le dire : un programme peut se fermer entre la liste des programmes et celle des groupes.</summary>
+        private readonly Dictionary<string, string> doubted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, LauncherStatus> launchers = new Dictionary<string, LauncherStatus>();
         private Dictionary<string, Heir> heirs = new Dictionary<string, Heir>();
         /// <summary>Dernière partie notée pour chaque jeu.</summary>
@@ -403,7 +409,14 @@ namespace ProcessLight
                 if (results.TryGetValue(r.LauncherKey, out done)) { status.Masks = done.Select(d => d.Real).ToList(); status.ReadAt = DateTime.Now; }
                 ulong wanted = topology.Clamp(r.MaskValue), owned = topology.Clamp(owner.MaskValue);
                 status.Held = held[r.LauncherKey];
-                if (r.Locks && done != null && status.Held == 0) status.LockRefusal = RefusalOf(r, all.Where(p => Visible(p) && r.Launches(p)).Select(p => p.CreateTime));
+                List<ProcInfo> opened = all.Where(p => Visible(p) && r.Launches(p)).ToList();
+                LaunchTrace shortcut = r.Locks ? store.LastLaunch(r.Exe) : null; // le raccourci pris en dernier
+                if (shortcut != null && status.Held == 0)
+                {
+                    status.LockRefusal = done != null ? RefusalOf(shortcut, opened.Select(p => p.CreateTime)) : LastWord(r, shortcut) ? shortcut.LockRefusal : null;
+                    status.OpenedBefore = opened.Any(p => Locks.MaskOf(p) == 0 && IsBefore(p.CreateTime, shortcut));
+                    status.Unlocked = opened.Any(p => Locks.MaskOf(p) == 0 && p.CreateTime > Locks.Since(wanted));
+                }
                 if (status.Held != 0 && status.Held != wanted) { status.State = LauncherState.UsedByOtherGame; status.OtherGame = status.Held == owned && owner.Locks ? owner.Title : null; }
                 else if (done == null && r.Locks) status.State = LauncherState.Closed; // son raccourci le prendra pour lui
                 else if (owned != wanted) { status.State = LauncherState.UsedByOtherGame; status.OtherGame = owner.Title; }
@@ -418,7 +431,7 @@ namespace ProcessLight
                 }
                 status.GameFromElsewhere = game.Any(p => p.CreateTime > born && Locks.MaskOf(p) == 0 && HeirOf(p, r) == null);
                 launchers[r.Exe] = status;
-                NoteHeritage(r, game);
+                NoteHeritage(r, game, shortcut, status.Held == wanted ? opened.Min(p => p.CreateTime) : 0);
                 awaiting |= done != null && game.Count == 0;
             }
             AwaitingGame = awaiting;
@@ -555,34 +568,53 @@ namespace ProcessLight
 
         private Heir HeirOf(ProcInfo p, Rule rule) { Heir heir; return heirs.TryGetValue(Id(p), out heir) && heir.Launcher == rule.LauncherKey ? heir : null; }
 
-        /// <summary>Pourquoi le raccourci de cette règle, qui a ouvert ce launcher, n'a pas obtenu le verrou ; null s'il l'a obtenu, ou si le launcher a été ouvert autrement.</summary>
-        private int? RefusalOf(Rule rule, IEnumerable<long> opened)
+        /// <summary>Pourquoi ce raccourci, qui a ouvert ce launcher, n'a pas obtenu le verrou ; null s'il l'a obtenu, ou si le launcher a été ouvert autrement.</summary>
+        private static int? RefusalOf(LaunchTrace shortcut, IEnumerable<long> opened) { return opened.Any(t => shortcut.Covers(DateTime.FromFileTime(t))) ? shortcut.LockRefusal : null; }
+
+        /// <summary>Ce programme était déjà ouvert quand le raccourci a été pris. La marge est celle de LaunchTrace.Covers.</summary>
+        private static bool IsBefore(long created, LaunchTrace shortcut) { return DateTime.FromFileTime(created) < shortcut.When.AddSeconds(-5); }
+
+        /// <summary>Rien de plus récent que ce raccourci : ni changement de la règle, ni partie notée.</summary>
+        private bool LastWord(Rule rule, LaunchTrace shortcut)
         {
-            LaunchTrace trace = store.LastLaunch(rule.Exe);
-            return trace != null && opened.Any(t => trace.Covers(DateTime.FromFileTime(t))) ? trace.LockRefusal : null;
+            LaunchTrace game = store.LastTrace(rule);
+            return shortcut.When.ToUniversalTime().Ticks > rule.Updated && (game == null || game.When < shortcut.When);
         }
 
         /// <summary>
         /// Note une seule fois par partie les cœurs que le jeu a reçus de son launcher. Dans un groupe verrouillé, c'est Windows qui le dit ;
-        /// sinon, c'est le lien vu entre le launcher et lui.
+        /// sinon, c'est le lien vu entre le launcher et lui. Né hors du groupe où il devait être, il n'a pas le verrou, et c'est noté aussi.
         /// </summary>
-        private void NoteHeritage(Rule rule, List<ProcInfo> game)
+        /// <param name="shortcut">Le raccourci pris en dernier, si la règle verrouille ; sinon null.</param>
+        /// <param name="held">Ouverture du launcher, s'il est verrouillé sur ces cœurs ; sinon 0.</param>
+        private void NoteHeritage(Rule rule, List<ProcInfo> game, LaunchTrace shortcut, long held)
         {
-            if (game.Count == 0) return;
+            if (game.Count == 0) { doubted.Remove(rule.Exe); return; }
+            ProcInfo first = game.OrderBy(p => p.CreateTime).First();
+            string before;
+            if (noted.TryGetValue(rule.Exe, out before) && before == Id(first)) return;
+
             ulong mask = 0;
             var free = new List<Heir>();
+            string word = RuleStore.LockTaken;
             foreach (ProcInfo p in game)
             {
                 Heir heir = HeirOf(p, rule);
                 ulong locked = Locks.MaskOf(p), seen = locked != 0 ? locked : heir == null ? 0 : heir.Mask;
-                if (seen == 0 || (mask != 0 && seen != mask)) return;
+                if (seen == 0)
+                {
+                    word = rule.Locks ? WhyOutside(rule, p, shortcut, held) : null;
+                    if (word == null) return;
+                    mask = 0; free.Clear();
+                    break;
+                }
+                if (mask != 0 && seen != mask) return;
                 mask = seen;
                 if (locked == 0) free.Add(heir);
             }
-            ProcInfo first = game.OrderBy(p => p.CreateTime).First();
-            string before;
-            if (noted.TryGetValue(rule.Exe, out before) && before == Id(first)) return;
-            try { store.NoteHeritage(rule.Exe, mask, DateTime.FromFileTime(first.CreateTime), free.Count == 0 ? RuleStore.LockTaken : rule.Locks ? WhyFree(rule, free) : null); noted[rule.Exe] = Id(first); }
+            if (free.Count > 0) word = rule.Locks ? WhyFree(rule, free, shortcut) : null;
+            if (rule.Locks && word != RuleStore.LockTaken && !(doubted.TryGetValue(rule.Exe, out before) && before == Id(first))) { doubted[rule.Exe] = Id(first); return; }
+            try { store.NoteHeritage(rule.Exe, mask, DateTime.FromFileTime(first.CreateTime), word); noted[rule.Exe] = Id(first); }
             catch (Exception e)
             {
                 if (!Disk.Refused(e)) throw;
@@ -591,15 +623,29 @@ namespace ProcessLight
             }
         }
 
-        /// <summary>Ce qu'on sait du verrou d'un jeu qui n'est dans aucun groupe connu.</summary>
-        /// <returns>Null s'il est sûr qu'il n'en a pas, et qu'on ne sait pas pourquoi : le launcher a été ouvert sans le raccourci.</returns>
-        private string WhyFree(Rule rule, List<Heir> free)
+        /// <summary>Ce qu'on sait du verrou d'un jeu venu de son launcher, mais qui n'est dans aucun groupe connu.</summary>
+        /// <returns>Null s'il est sûr qu'il n'en a pas, et qu'il n'y a rien à expliquer : le launcher a été ouvert sans le raccourci.</returns>
+        private string WhyFree(Rule rule, List<Heir> free, LaunchTrace shortcut)
         {
-            int? refusal = RefusalOf(rule, free.Select(h => h.Root));
+            int? refusal = shortcut == null ? null : RefusalOf(shortcut, free.Select(h => h.Root));
             if (refusal.HasValue) return RuleStore.LockMissed + " " + refusal;
-            LaunchTrace trace = store.LastLaunch(rule.Exe);
-            bool taken = trace != null && trace.Locked && free.Any(h => trace.Covers(DateTime.FromFileTime(h.Root)));
-            return taken || free.Any(h => h.Root < Locks.Since(topology.Clamp(rule.MaskValue))) ? RuleStore.LockUnseen : null;
+            bool taken = shortcut != null && shortcut.Locked && free.Any(h => shortcut.Covers(DateTime.FromFileTime(h.Root)));
+            if (taken || free.Any(h => h.Root < Locks.Since(topology.Clamp(rule.MaskValue)))) return RuleStore.LockUnseen;
+            return shortcut != null && free.Any(h => IsBefore(h.Root, shortcut) && !IsBefore(h.Created, shortcut)) ? RuleStore.LockLate : null;
+        }
+
+        /// <summary>
+        /// Pourquoi ce jeu, qui n'est dans aucun groupe et que son launcher n'a pas démarré sous nos yeux, n'a pas le verrou.
+        /// Sûr seulement si son launcher a été verrouillé, ou refusé, depuis que ProcessLight lit les groupes : tout ce qu'un groupe démarre y reste.
+        /// </summary>
+        /// <returns>Null si on ne peut rien en dire.</returns>
+        private string WhyOutside(Rule rule, ProcInfo game, LaunchTrace shortcut, long held)
+        {
+            if (Locks.LastError != null) return null;
+            bool after = shortcut != null && shortcut.When.ToFileTime() > Locks.Since(topology.Clamp(rule.MaskValue)) && !IsBefore(game.CreateTime, shortcut);
+            if (after && held == 0 && shortcut.LockRefusal.HasValue) return RuleStore.LockMissed + " " + shortcut.LockRefusal;
+            if (!(after && shortcut.Locked) && (held == 0 || game.CreateTime < held)) return null;
+            return RuleStore.LockOutside + (game.Parent == null ? "" : " " + game.Parent.Name);
         }
 
         /// <summary>

@@ -59,15 +59,23 @@ Avec un launcher autre que Steam :
 
 - **Le verrou vaut pour tout ce qui sort du launcher** : ses autres jeux, et le navigateur s'il en ouvre un, jusqu'à la fermeture de chacun.
 - Un launcher verrouillé garde les mêmes cœurs jusqu'à sa fermeture. Pour un jeu réglé sur d'autres cœurs, ferme le launcher et prends le raccourci de ce jeu.
-- Ouvert sans le raccourci, ou déjà ouvert quand tu prends le raccourci, le launcher n'a pas de verrou, et ProcessLight ne dira pas le contraire. Pareil pour un jeu démarré par un service plutôt que par son launcher.
+- Quand le verrou ne prend pas, ProcessLight affiche « Sans verrou », avec la raison :
+  - **le launcher était déjà ouvert** quand tu as pris le raccourci : ferme-le complètement, puis reprends le raccourci ;
+  - **un autre programme a démarré le jeu**, un service par exemple : il est nommé si ProcessLight l'a vu. Si ça se reproduit alors que tu lances bien le jeu depuis son launcher, le verrou ne peut pas marcher pour ce jeu ;
+  - **le launcher réclame les droits administrateur** : ProcessLight ne les demande jamais, donc le verrou ne peut pas marcher.
+- La raison reste affichée une fois le jeu fermé, jusqu'à la partie suivante.
+- S'il ne peut pas savoir si le verrou a pris, il affiche « verrou pas constaté », en gris, et jamais de vert.
 - ProcessLight voit le verrou en lisant la liste des programmes du groupe. S'il est fermé ou relancé pendant que le launcher est ouvert, le verrou tient toujours, mais il ne peut plus le lire : il affiche « verrou pas constaté ». Rouvre le launcher avec le raccourci pour avoir la preuve.
-- Un launcher qui réclame les droits administrateur ne peut pas être verrouillé : ProcessLight ne demande jamais ces droits.
+- Si le nombre de threads du PC change (SMT coupé dans le BIOS, par exemple), la règle est « Suspendue » : le raccourci ouvre toujours le launcher, mais avec tous ses cœurs et sans verrou.
 
 Ce qui a été essayé :
 
 - **Counter-Strike 2, avec Steam**, en local, sur un portable à 12 threads, avec « Sans cœur 0 » : pendant une minute, chargement compris, aucun thread du jeu n'a eu droit au cœur 0.
 - **Counter-Strike 2, ouvert par un faux launcher verrouillé**, en local et sans VAC (`-insecure`), sur le même portable : le jeu est resté dans le groupe pendant les 18 secondes mesurées, puis après la fermeture du launcher. Le deuxième thread du cœur 0 était occupé à 10 %, contre 63 % dans la même partie sans verrou. Le reste vient des autres programmes.
-- **Les autres launchers, seulement avec de faux programmes.** Aucun vrai launcher BSG, Epic, EA, Ubisoft, Battle.net, GOG ou Rockstar n'a été ouvert avec le verrou. L'un d'eux peut mal le supporter, par exemple pour se mettre à jour.
+- **Les autres launchers, seulement avec de faux programmes**, sur le même portable, avec « Sans cœur 0 », « Sans SMT » et « Sans SMT ni cœur 0 » :
+  - BSG, Epic, EA, Ubisoft, Battle.net, GOG, Rockstar et « Autre… », tous ouverts en même temps : aucun faux jeu n'a pu reprendre un cœur décoché.
+  - Le cas d'Escape from Tarkov : le launcher ouvre un anticheat, qui ouvre le jeu, puis les deux premiers se ferment. Le jeu reste verrouillé.
+- **Aucun vrai launcher BSG, Epic, EA, Ubisoft, Battle.net, GOG ou Rockstar n'a été ouvert avec le verrou.** L'un d'eux peut mal le supporter, par exemple pour se mettre à jour.
 - **Pas essayé :** FACEIT, EasyAntiCheat, BattlEye et le 9800X3D. Un anticheat peut voir que le jeu est dans un groupe Windows. Dans le doute, laisse l'option éteinte.
 - **Aucun gain de FPS démontré.** Avec la même méthode posée à la main sur Counter-Strike 2, l'écart entre 6 parties verrouillées et 6 parties sur tous les cœurs restait dans la marge d'erreur.
 
@@ -158,7 +166,7 @@ Chaque programme réglé n'a qu'un statut, en haut de sa page : les threads **de
 | **En attente** (gris) | rien à comparer : programme fermé, ou jeu à relancer |
 | **Pas de preuve** (gris) | le launcher est réglé, mais son lien avec le jeu ou son verrou n'a pas pu être vu ; ou un autre programme que le fichier de lancement a démarré le jeu Steam |
 | **Différent, Refusé, Suspendue, Sans effet, Bloqué** (rouge) | la règle n'est pas appliquée, avec la raison |
-| **Sans verrou** (rouge) | le jeu ou son launcher a démarré sans le verrou que tu voulais, avec la raison si elle est connue |
+| **Sans verrou** (rouge) | le jeu ou son launcher a démarré sans le verrou que tu voulais, avec la raison si elle est connue. Reste affiché après la partie, jusqu'à la suivante |
 
 Un verdict rouge se voit aussi sans ouvrir la page du programme :
 

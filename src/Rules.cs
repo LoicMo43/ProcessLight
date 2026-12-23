@@ -116,9 +116,13 @@ namespace ProcessLight
         public int? LockRefusal;
         /// <summary>Verrou pas constaté, sans qu'on puisse dire qu'il manque : le launcher a été ouvert avant que ProcessLight puisse le voir.</summary>
         public bool LockUnseen;
+        /// <summary>Pas de verrou : le launcher était déjà ouvert quand le raccourci a été pris.</summary>
+        public bool LockLate;
+        /// <summary>Pas de verrou : le jeu a été démarré hors du groupe de son launcher, par Elsewhere si on l'a vu. Ses cœurs sont inconnus.</summary>
+        public bool Outside;
         /// <summary>Pourquoi le fichier n'a pas pu être lu, ou null.</summary>
         public string Unreadable;
-        /// <summary>Programme qui a démarré le jeu à la place de ce lancement (StarterOf), ou null si rien de tel n'a été vu.</summary>
+        /// <summary>Programme qui a démarré le jeu à la place de ce lancement (StarterOf) ou de son launcher, ou null si rien de tel n'a été vu.</summary>
         public string Elsewhere;
 
         /// <summary>Un jeu démarré à cette heure peut venir de ce lancement : un lanceur d'anticheat prend parfois du temps.</summary>
@@ -146,11 +150,14 @@ namespace ProcessLight
             var trace = new LaunchTrace { When = File.GetLastWriteTime(path) };
             try
             {
-                // « FFC », « FFC verrou » ou « FFC echec 1 » : voir RuleStore.LaunchScript. « FFC inconnu » : voir Engine.NoteHeritage.
-                string[] words = Disk.Read(path).Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                // « FFC », « FFC verrou » ou « FFC echec 1 » : voir RuleStore.LaunchScript. « FFC inconnu », « FFC tard » ou « 0 dehors jeu.exe » : voir Engine.NoteHeritage.
+                string[] words = Disk.ReadLive(path).Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 trace.Mask = Topology.FromHex(words.FirstOrDefault());
                 trace.Locked = words.Length > 1 && words[1] == RuleStore.LockTaken;
                 trace.LockUnseen = words.Length > 1 && words[1] == RuleStore.LockUnseen;
+                trace.LockLate = words.Length > 1 && words[1] == RuleStore.LockLate;
+                trace.Outside = words.Length > 1 && words[1] == RuleStore.LockOutside;
+                if (trace.Outside && words.Length > 2) trace.Elsewhere = string.Join(" ", words.Skip(2));
                 int code;
                 if (words.Length > 1 && words[1] == RuleStore.LockMissed) trace.LockRefusal = int.TryParse(words.Last(), out code) ? code : 0;
             }
@@ -171,7 +178,7 @@ namespace ProcessLight
     {
         /// <summary>Le programme de src\verrou, que build.ps1 range dans ProcessLight.exe.</summary>
         public const string LockName = "ProcessLight.Verrou.exe";
-        internal const string LockTaken = "verrou", LockMissed = "echec", LockUnseen = "inconnu";
+        internal const string LockTaken = "verrou", LockMissed = "echec", LockUnseen = "inconnu", LockLate = "tard", LockOutside = "dehors";
         private static readonly byte[] LockProgram = ReadLockProgram();
 
         private readonly object gate = new object();
@@ -295,12 +302,13 @@ namespace ProcessLight
         private string HeritageFile(string exe) { return Path.ChangeExtension(LaunchFile(exe), ".herite"); }
 
         /// <summary>Note les cœurs qu'un jeu a reçus de son launcher, à la date de démarrage du jeu.</summary>
+        /// <param name="mask">Zéro s'ils sont inconnus : le jeu n'est pas né de son launcher.</param>
         /// <param name="locked">Ce qu'on sait du verrou, dans les mots que LaunchTrace relit ; null s'il n'y en a pas.</param>
         public void NoteHeritage(string exe, ulong mask, DateTime started, string locked = null)
         {
             lock (gate)
             {
-                Disk.Write(HeritageFile(exe), Topology.Hex(mask) + (locked == null ? "" : " " + locked), Encoding.ASCII);
+                Disk.Write(HeritageFile(exe), Topology.Hex(mask) + (locked == null ? "" : " " + locked));
                 File.SetLastWriteTime(HeritageFile(exe), started);
             }
         }
@@ -314,7 +322,7 @@ namespace ProcessLight
             {
                 string path = HeritageFile(rule.Exe);
                 LaunchTrace trace = File.Exists(path) ? LaunchTrace.Read(path) : null;
-                return trace == null || (trace.Mask == 0 && trace.Unreadable == null) ? null : trace;
+                return trace == null || (trace.Mask == 0 && trace.Unreadable == null && !trace.Outside && !trace.LockRefusal.HasValue) ? null : trace;
             }
         }
 

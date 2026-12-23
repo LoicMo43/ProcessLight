@@ -729,7 +729,8 @@ namespace ProcessLight
             useLauncher.Visibility = Show(state != null && state.State == LauncherState.UsedByOtherGame);
             bool locks = !dirty && rule.Locks, held = state != null && state.Held != 0, taken = state != null && state.State == LauncherState.UsedByOtherGame;
             if (held || locks) useLauncher.Visibility = Visibility.Collapsed; // un launcher verrouillé ne change plus, et un verrou ne se pose qu'à l'ouverture
-            makeShortcut.Visibility = Show(locks ? !held || taken : state != null && state.State == LauncherState.Denied && !string.IsNullOrEmpty(pendingLauncher));
+            bool never = locks && state != null && state.LockRefusal == Proof.NeedsAdmin;
+            makeShortcut.Visibility = Show(locks ? !never && (!held || taken) : state != null && state.State == LauncherState.Denied && !string.IsNullOrEmpty(pendingLauncher));
             string byShortcut = "ouvre-le avec le raccourci " + Proof.Quote(Shortcut.NameOf(current.Title));
             lockNote.Text = "Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse. Il se pose sur " + name + ", et vaut donc pour tous les jeux lancés depuis " + name + " et pour tout ce qu'il ouvre, navigateur compris, jusqu'à la fermeture de chacun. Essayé seulement avec de faux launchers, et jamais avec FACEIT, EasyAntiCheat ni BattlEye.";
 
@@ -740,6 +741,7 @@ namespace ProcessLight
             else if (name == null) launcherText.Text = "D'où lances-tu ce jeu ?";
             else if (dirty && CanLock && pendingLock) launcherText.Text = "Enregistre, puis crée le raccourci sur le Bureau : c'est lui qui ouvrira " + name + " avec le verrou.";
             else if (held && taken) launcherText.Text = name + " est verrouillé " + (state.OtherGame == null ? "sur d'autres cœurs" : "pour " + state.OtherGame) + ". Ferme-le complètement, puis " + (locks ? byShortcut : "rouvre-le comme d'habitude") + ".";
+            else if (never) launcherText.Text = name + " réclame les droits administrateur, que ProcessLight ne demande jamais : le verrou ne peut pas marcher ici. Il s'ouvre quand même avec le raccourci. Éteins « Verrouiller ces cœurs », puis enregistre.";
             else if (locks && !held) launcherText.Text = "Le verrou se pose à l'ouverture de " + name + ", et seulement avec le raccourci. Ferme complètement " + name + ", même près de l'horloge, puis " + byShortcut + ".";
             else if (dirty) launcherText.Text = "Enregistre : ProcessLight réglera " + name + " à ta place, et le jeu héritera de ses cœurs.";
             else if (state == null || state.State == LauncherState.Closed) launcherText.Text = "ProcessLight réglera " + name + " tout seul, dès qu'il s'ouvrira. Attends trois secondes avant de lancer le jeu.";

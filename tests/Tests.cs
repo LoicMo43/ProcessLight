@@ -26,6 +26,9 @@ namespace ProcessLight.Tests
     {
         private static int failures, passed;
         private static string self, work;
+        /// <summary>« work », tel que Windows le nomme.</summary>
+        private static string home;
+        /// <summary>Programmes ouverts par Spawn : tenus depuis leur démarrage, leur numéro reste le leur. Jamais un programme retrouvé après coup, voir Leave.</summary>
         private static readonly List<Process> started = new List<Process>();
 
         [STAThread]
@@ -47,7 +50,7 @@ namespace ProcessLight.Tests
             }
             if (args.Length >= 2 && args[0] == "--appli") return RunRealApp(args[1], args.Skip(2).ToArray());
             // Faux Steam : « -shutdown » ferme celui qui a été ouvert depuis le même fichier, comme le vrai.
-            if (args.Length == 1 && args[0] == "-shutdown") { foreach (ProcInfo p in ProcessScanner.Snapshot().Where(p => p.Pid != Process.GetCurrentProcess().Id && NtPath.Same(ProcessScanner.PathOf(p), self))) Process.GetProcessById(p.Pid).Kill(); return 0; }
+            if (args.Length == 1 && args[0] == "-shutdown") { foreach (ProcInfo p in ProcessScanner.Snapshot().Where(p => p.Pid != Process.GetCurrentProcess().Id && NtPath.Same(ProcessScanner.PathOf(p), self))) using (Process old = Process.GetProcessById(p.Pid)) if (old.Handle != IntPtr.Zero && NtPath.Same(ProcessScanner.PathOf(p), self)) old.Kill(); return 0; }
             // Une copie renommée ne doit jamais relancer les tests, sinon elle se multiplierait.
             if (!Path.GetFileName(self).Equals("ProcessLightTests.exe", StringComparison.OrdinalIgnoreCase)) { Thread.Sleep(20000); return 0; }
 
@@ -56,6 +59,7 @@ namespace ProcessLight.Tests
             DropDebugRight();
             work = Path.Combine(Path.GetDirectoryName(self), "essais é (x86) " + Process.GetCurrentProcess().Id);
             Directory.CreateDirectory(work);
+            home = NtPath.Of(work);
             try
             {
                 if (args.Length >= 2 && args[0] == "--apercu") { Preview(args[1]); return 0; }
@@ -69,11 +73,30 @@ namespace ProcessLight.Tests
             }
             finally
             {
-                foreach (Process p in started) try { if (!p.HasExited) p.Kill(); p.WaitForExit(2000); }
+                Registry.CurrentUser.DeleteSubKeyTree(RunKey, false);
+                Leave();
+            }
+        }
+
+        /// <summary>
+        /// Ferme ce que les tests ont ouvert, et rien d'autre, puis supprime le dossier d'essai. Un programme qu'on ne tient pas est reconnu à son dossier,
+        /// jamais à un numéro noté plus tôt : Windows les redonne, et on fermerait celui de quelqu'un d'autre (arrivé le 2026-12-23, une console).
+        /// Un faux programme parti en retard est fermé aussi, sinon les essais suivants le verraient.
+        /// </summary>
+        private static void Leave()
+        {
+            foreach (Process p in started) try { if (!p.HasExited) p.Kill(); p.WaitForExit(2000); }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
+            for (int i = 0; ; i++)
+            {
+                foreach (ProcInfo p in ProcessScanner.Snapshot()) using (Process late = Hold(p))
+                    try { if (late != null) { late.Kill(); late.WaitForExit(2000); } }
                     catch (InvalidOperationException) { }
                     catch (System.ComponentModel.Win32Exception) { } // déjà en train de se fermer
-                Registry.CurrentUser.DeleteSubKeyTree(RunKey, false);
-                Directory.Delete(work, true);
+                try { if (Directory.Exists(work)) Directory.Delete(work, true); return; }
+                catch (Exception e) { if (i == 40 || !(e is IOException || e is UnauthorizedAccessException)) throw; }
+                Thread.Sleep(250);
             }
         }
 
@@ -689,7 +712,7 @@ namespace ProcessLight.Tests
             b.Seconds = 31;
             Equal(false, b.Pass()); Equal(5, b.Power.Plans[FakePower.Balanced][0]); Equal("Fait", b.Step("Threads courts").Word);
             b.Watch.Pass(false); Equal(0, b.Watch.Current.Count);
-            KillAll("applirefusremise"); // il ne reste que ce programme : fermé, il rouvrira avec tous ses cœurs
+            app.Kill(); app.WaitForExit(2000); // il ne reste que ce programme : fermé, il rouvrira avec tous ses cœurs
             Equal(true, b.Pass()); Equal(false, b.Startup.Registered);
             b.Keys.Dispose();
         }
@@ -1276,15 +1299,16 @@ namespace ProcessLight.Tests
         [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentThread();
         [DllImport("kernel32.dll", SetLastError = true)] private static extern UIntPtr SetThreadAffinityMask(IntPtr thread, UIntPtr mask);
 
-        /// <summary>Imite CS2 : rouvre tous les cœurs, colle un thread au premier, puis note où il a vraiment tourné et ce qu'il a reçu.</summary>
+        /// <summary>Imite CS2 : rouvre tous les cœurs, colle un thread au premier qu'on lui a retiré, puis note où il a vraiment tourné et ce qu'il a reçu.</summary>
         private static void Escape(int seconds, string report)
         {
             Process me = Process.GetCurrentProcess();
             ulong born = Mask(me);
-            me.ProcessorAffinity = new IntPtr((long)Topology.Detect().All);
+            ulong all = Topology.Detect().All, forbidden = Topology.LowestBit(all & ~born);
+            me.ProcessorAffinity = new IntPtr((long)all);
             ulong now = Mask(me), used = 0;
             Thread.BeginThreadAffinity();
-            bool stuck = SetThreadAffinityMask(GetCurrentThread(), new UIntPtr(1)) != UIntPtr.Zero;
+            bool stuck = SetThreadAffinityMask(GetCurrentThread(), new UIntPtr(forbidden == 0 ? 1 : forbidden)) != UIntPtr.Zero;
             for (Stopwatch time = Stopwatch.StartNew(); time.ElapsedMilliseconds < 700; Thread.SpinWait(500)) used |= 1UL << GetCurrentProcessorNumber();
             File.AppendAllText(report, string.Join("|", Topology.Hex(born), Topology.Hex(now), stuck, Topology.Hex(used), Environment.CurrentDirectory, Environment.GetEnvironmentVariable("SteamAppId"), Environment.CommandLine) + "\r\n");
             Thread.Sleep(seconds * 1000);
@@ -1293,7 +1317,7 @@ namespace ProcessLight.Tests
         /// <summary>Ce que les faux jeux ont noté, un par démarrage. Attend le premier, puis laisse à un second démarrage le temps de se voir.</summary>
         private static List<string[]> Escapes(string report)
         {
-            for (int i = 0; i < 160 && !File.Exists(report); i++) Thread.Sleep(50);
+            for (int i = 0; i < Patience && !File.Exists(report); i++) Thread.Sleep(50);
             Thread.Sleep(1200);
             List<string[]> lines = File.ReadAllLines(report).Select(l => l.Split('|')).ToList();
             File.Delete(report);
@@ -1618,7 +1642,8 @@ namespace ProcessLight.Tests
         private static string Quoted(string line) { return "\"" + Regex.Replace(line, "(\\\\*)\"", "$1$1\\\"") + "\""; }
         private static string Rebel(string report) { return "--rebelle 25 \"" + report + "\""; }
         private static Rule LauncherRule(string exe, string title, ulong mask, string launcher, bool locked = true) { return new Rule { Exe = exe, Title = title, Protected = true, MaskValue = mask, CoreLock = locked, LauncherPath = Copy(launcher) }; }
-        private static Proof ProofNow(RuleStore s, Topology t, Engine engine, string exe) { List<ProgramEntry> seen = engine.Tick(); return Check(s, t, Watch.EntryOf(s.Get(exe), seen), engine.LauncherOf(exe)); }
+        /// <summary>Après deux passages : ProcessLight attend le second pour dire qu'un verrou manque.</summary>
+        private static Proof ProofNow(RuleStore s, Topology t, Engine engine, string exe) { engine.Tick(); List<ProgramEntry> seen = engine.Tick(); return Check(s, t, Watch.EntryOf(s.Get(exe), seen), engine.LauncherOf(exe)); }
 
         private static void Test_verrou_launcher_le_jeu_ne_peut_plus_reprendre_le_coeur_0()
         {
@@ -1659,6 +1684,152 @@ namespace ProcessLight.Tests
             Equal("Identique au lancement", ProofNow(s, t, engine, rule.Exe).Word);
             KillAll("jeuv1");
             Equal(null, engine.Locks.LastError);
+            engine.Locks.Dispose();
+        }
+
+        /// <summary>« Sans cœur 0 », « Sans SMT », « Sans SMT ni cœur 0 » : ceux qui retirent vraiment des cœurs sur ce PC.</summary>
+        private static List<ulong> Reductions(Topology t) { return new[] { t.WithoutCore0, t.WithoutSmt, t.WithoutSmtNorCore0 }.Where(m => m != t.All).Distinct().ToList(); }
+
+        /// <summary>Le jeu a voulu rouvrir tous les cœurs, puis coller un thread sur un cœur interdit : il n'a rien obtenu.</summary>
+        private static void Kept(string[] seen, ulong mask)
+        {
+            string wanted = Topology.Hex(mask);
+            Equal(wanted, seen[0]); Equal(wanted, seen[1]); Equal("False", seen[2]); Equal(0UL, Topology.FromHex(seen[3]) & ~mask);
+        }
+
+        /// <summary>Ces tests portent de vrais noms de launchers et de jeux : ils ne se lancent pas à côté des vrais.</summary>
+        private static void NotOpen(Func<ProcInfo, bool> real)
+        {
+            ProcInfo open = ProcessScanner.Snapshot().FirstOrDefault(real);
+            if (open != null) throw new Exception("Le vrai " + open.Name + " est ouvert : ferme-le pour lancer ce test, qui n'y a pas touché.");
+        }
+
+        /// <summary>
+        /// Le cas de Tarkov, avec ses noms : BSG ouvre le lanceur de BattlEye, qui ouvre le jeu, puis tous deux se ferment.
+        /// Chaque préréglage est essayé sans verrou, où le faux jeu s'échappe, puis avec.
+        /// </summary>
+        private static void Test_verrou_launcher_Tarkov_BSG_puis_anticheat_puis_jeu()
+        {
+            const string exe = "EscapeFromTarkov.exe";
+            NotOpen(p => Catalog.BaseName(p.Name).StartsWith("EscapeFromTarkov", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("BsgLauncher.exe", StringComparison.OrdinalIgnoreCase));
+            Topology t = Topology.Detect();
+            RuleStore s = Store("verrou-tarkov");
+            var engine = new Engine(s, t);
+            string report = Path.Combine(work, "tarkov.txt"), signal = Path.Combine(work, "signal-tarkov-");
+            string launcher = Role("BsgLauncher.exe", "--lancer-quand", signal, Copy("EscapeFromTarkov_BE.exe"), "0", "--lancer-avec \"" + Copy(exe) + "\" " + Quoted(Rebel(report)) + " 1");
+            Equal(true, Catalog.IsAntiCheat("EscapeFromTarkov_BE.exe"));
+            foreach (ulong mask in Reductions(t))
+                foreach (bool locked in new[] { false, true })
+                {
+                    string what = t.Describe(mask) + (locked ? " avec verrou" : " sans verrou");
+                    s.Save(new Rule { Exe = exe, Title = "Escape from Tarkov", Protected = true, MaskValue = mask, Launcher = "bsg", CoreLock = locked }); engine.Tick();
+                    DoubleClick(s, exe, launcher);
+                    Process bsg = WaitFor("BsgLauncher", 1); engine.Tick();
+                    Equal(locked ? mask : 0UL, engine.LauncherOf(exe).Held);
+                    File.WriteAllText(signal + 1, "");
+                    Process game = WaitFor("EscapeFromTarkov", 1);
+                    if (!locked) engine.Tick(); // avec le verrou, ProcessLight n'a même pas besoin d'avoir vu l'anticheat
+                    bsg.Kill(); bsg.WaitForExit(2000);
+                    string[] seen = Escapes(report).Single();
+                    Equal(0, Mine("BsgLauncher").Count + Mine("EscapeFromTarkov_BE").Count); // il ne reste que le jeu
+                    if (locked) Kept(seen, mask);
+                    else { Equal(Topology.Hex(mask), seen[0]); Equal(Topology.Hex(t.All), seen[1]); True((Topology.FromHex(seen[3]) & ~mask) != 0, what + " : il s'échappe"); }
+                    Proof proof = ProofNow(s, t, engine, exe);
+                    Equal(LauncherState.Closed, engine.LauncherOf(exe).State);
+                    Equal("Identique au lancement", proof.Word); Equal(locked, proof.How.Contains("avec le verrou")); Equal(Topology.List(mask), proof.Seen);
+                    if (locked)
+                    {
+                        game.ProcessorAffinity = new IntPtr((long)t.All); Equal(mask, Mask(game)); // de l'extérieur non plus
+                        engine.Locks.Dispose(); s = Store("verrou-tarkov"); engine = new Engine(s, t); // ProcessLight rouvert pendant la partie
+                        Equal(proof.Sentence, ProofNow(s, t, engine, exe).Sentence); Equal(mask, Mask(game));
+                    }
+                    KillAll("EscapeFromTarkov"); File.Delete(signal + 1);
+                }
+            engine.Locks.Dispose();
+        }
+
+        /// <summary>Tous les launchers réglables ouverts ensemble, chacun avec son raccourci et son jeu, pour chaque préréglage.</summary>
+        private static void Test_verrou_launcher_tous_les_launchers_reglables()
+        {
+            List<LauncherFamily> families = Catalog.Families.Where(f => f.Adjustable).ToList();
+            NotOpen(p => families.Contains(Catalog.FamilyOf(p.Name, ProcessScanner.PathOf(p))));
+            Equal("bsg epic ea ubisoft battlenet gog rockstar", string.Join(" ", families.Select(f => f.Id)));
+            Topology t = Topology.Detect();
+            RuleStore s = Store("verrou-tous");
+            var engine = new Engine(s, t);
+            var files = families.ToDictionary(f => f.Id, f => Path.Combine(work, "tous", f.Home == null ? f.Exes[0].TrimEnd('*') + ".exe" : f.Home.TrimStart('\\') + f.Vague[0] + ".exe"));
+            files["autre"] = Path.Combine(work, "tous", "Mon launcher (2).exe");
+            Func<string, string> game = id => "jeutous" + id + ".exe", report = id => Path.Combine(work, "tous-" + id + ".txt");
+            foreach (var f in files)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(f.Value)); File.Copy(self, f.Value);
+                File.WriteAllLines(f.Value + ".role", new[] { "--lancer-avec", Copy(game(f.Key)), Rebel(report(f.Key)), "30" });
+            }
+            foreach (ulong mask in Reductions(t))
+            {
+                foreach (var f in files) s.Save(new Rule { Exe = game(f.Key), Title = "Jeu " + f.Key, Protected = true, MaskValue = mask, CoreLock = true, Launcher = f.Key == "autre" ? null : f.Key, LauncherPath = f.Key == "autre" ? f.Value : null });
+                engine.Tick();
+                foreach (var f in files) DoubleClick(s, game(f.Key), f.Value);
+                for (int i = 0; i < Patience && !files.Keys.All(id => File.Exists(report(id))); i++) Thread.Sleep(50);
+                Thread.Sleep(1200); // laisse à un second démarrage le temps de se voir
+                engine.Tick();
+                List<ProgramEntry> open = engine.Tick();
+                foreach (string id in files.Keys)
+                    try
+                    {
+                        Kept(File.ReadAllLines(report(id)).Select(l => l.Split('|')).Single(), mask); File.Delete(report(id));
+                        Equal(mask, engine.LauncherOf(game(id)).Held); Equal(LauncherState.Applied, engine.LauncherOf(game(id)).State);
+                        Proof proof = Check(s, t, Watch.EntryOf(s.Get(game(id)), open), engine.LauncherOf(game(id)));
+                        Equal("Identique au lancement", proof.Word); True(proof.How.Contains("avec le verrou"), proof.How);
+                    }
+                    catch (Exception e) { throw new Exception(id + ", " + t.Describe(mask) + " : " + e.Message + ". Erreur : " + engine.Locks.LastError + ". Launchers : " + string.Join(" ; ", ProcessScanner.Snapshot().Where(p => s.Get(game(id)).Launches(p)).Select(p => p.Name + " " + p.Pid + " né à " + DateTime.FromFileTime(p.CreateTime).ToString("HH:mm:ss.fff") + " groupe " + Show(engine.Locks.MaskOf(p))))); }
+                foreach (var f in files) { KillAll(Catalog.BaseName(game(f.Key))); KillAll(Path.GetFileNameWithoutExtension(f.Value)); }
+            }
+            engine.Locks.Dispose();
+        }
+
+        /// <summary>SMT coupé dans le BIOS : la règle est faite pour 16 threads, il n'y en a plus que 8. Le raccourci, lui, est resté sur le Bureau.</summary>
+        private static void Test_verrou_launcher_regle_de_16_threads_suspendue_sur_8()
+        {
+            const string exe = "jeuv11.exe";
+            Topology real = Topology.Detect(), before = real.All == X3D().All ? Laptop() : X3D(), after = new Topology(Enumerable.Range(0, 8).Select(i => 1UL << i));
+            string report = Path.Combine(work, "v11.txt"), signal = Path.Combine(work, "signal-v11-");
+            string launcher = Role("launcherv11.exe", "--lancer-quand", signal, Copy(exe), "0", Rebel(report));
+            RuleStore s = Store("verrou-bios", before);
+            s.Save(LauncherRule(exe, "Jeu V11", before.WithoutCore0, "launcherv11.exe"));
+            string link = Shortcut.Create(work, "Jeu V11", s.LaunchFile(exe), launcher);
+            Action open = delegate { using (Process p = Process.Start(new ProcessStartInfo(link) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized })) { } };
+            s = Store("verrou-bios", after);
+            var engine = new Engine(s, after);
+            Watch watch = Watching(s, engine, new SteamLink(s, s.DataDirectory, FakeSteam("steam-verrou-bios", Config), () => true, id => true), after);
+            Action suspended = delegate
+            {
+                Proof proof = watch.ProofOf(s.Get(exe), Watch.EntryOf(s.Get(exe), watch.Pass(true)));
+                Equal("Suspendue", proof.Word); Equal(Verdict.Problem, proof.Verdict); Equal("Règle faite pour " + Topology.CountBits(before.All) + " threads, il y en a 8", proof.How);
+            };
+            suspended();
+            open(); // Windows compte lui-même les threads pour le fichier de lancement : il n'en trouve pas autant que dans la règle
+            Process opened = WaitFor("launcherv11", 1); Thread.Sleep(600);
+            for (int i = 0; i < 3; i++) suspended();
+            Equal(1, Mine("launcherv11").Count); Equal(real.All, Mask(opened)); // ouvert une seule fois, et personne ne lui retire de cœurs
+            Equal(true, s.LastLaunch(exe).Refused);
+            File.WriteAllText(signal + 1, "");
+            Equal(Topology.Hex(real.All), Escapes(report).Single()[0]);
+            suspended(); // jeu ouvert compris
+            True(watch.Current.Any(a => a.Exe == exe && a.Title.Contains("Suspendue")), "problème affiché");
+            MainWindow ui = Ui(watch, Short("verrou-bios", new FakePower()));
+            ui.Update(engine.Tick()); ui.Select(exe); Equal("Suspendue", Part<TextBlock>(ui, "ProofWord").Text); ui.Window.Close();
+            KillAll("jeuv11"); KillAll("launcherv11"); File.Delete(signal + 1);
+
+            // Enregistrée à nouveau pour le processeur présent : le même raccourci pose le verrou.
+            s = Store("verrou-bios"); engine = new Engine(s, real);
+            Equal("Suspendue", ProofNow(s, real, engine, exe).Word);
+            s.Save(LauncherRule(exe, "Jeu V11", real.WithoutCore0, "launcherv11.exe")); engine.Tick();
+            open(); WaitFor("launcherv11", 1); engine.Tick(); Equal(real.WithoutCore0, engine.LauncherOf(exe).Held);
+            File.WriteAllText(signal + 1, "");
+            Kept(Escapes(report).Single(), real.WithoutCore0);
+            Equal("Identique au lancement", ProofNow(s, real, engine, exe).Word);
+            KillAll("jeuv11"); KillAll("launcherv11");
             engine.Locks.Dispose();
         }
 
@@ -1714,13 +1885,18 @@ namespace ProcessLight.Tests
                 DoubleClick(s, "jeuv3.exe", launcher); WaitFor("launcherv3", 2);
                 for (int i = 0; i < 100 && (s.LastLaunch("jeuv3.exe") == null || s.LastLaunch("jeuv3.exe").When < open.StartTime); i++) Thread.Sleep(50); // noté juste après l'ouverture
                 if (longAgo) File.SetLastWriteTime(Path.ChangeExtension(s.LaunchFile("jeuv3.exe"), ".lance"), open.StartTime.AddSeconds(5.3));
-                engine.Tick(); Equal(true, s.LastLaunch("jeuv3.exe").Locked); Equal(0UL, engine.LauncherOf("jeuv3.exe").Held); // le second est verrouillé, pas le premier
+                proof = ProofNow(s, t, engine, "jeuv3.exe"); Equal(true, s.LastLaunch("jeuv3.exe").Locked); Equal(0UL, engine.LauncherOf("jeuv3.exe").Held); // le second est verrouillé, pas le premier
+                if (longAgo) { Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); True(proof.Next.Contains("launcherv3 était déjà ouvert quand tu as pris le raccourci") && proof.Next.Contains("Ferme complètement launcherv3"), proof.Sentence); }
+                else Equal(Verdict.Waiting, proof.Verdict);
                 File.WriteAllText(signal + 1, "");
                 Equal(all, Escapes(report).Single()[1]); // le jeu s'échappe : c'est exactement ce qui ne doit pas être caché
                 proof = ProofNow(s, t, engine, "jeuv3.exe");
                 // Ouverts à moins de cinq secondes d'écart, on ne sait plus lequel des deux le raccourci a verrouillé.
                 Equal(longAgo ? "Sans verrou" : "Pas de preuve", proof.Word); Equal(longAgo ? Verdict.Problem : Verdict.Waiting, proof.Verdict); True(!proof.How.Contains("avec le verrou"), proof.How);
-                KillAll("jeuv3"); KillAll("launcherv3"); File.Delete(signal + 1);
+                if (longAgo) True(proof.Next.Contains("launcherv3 était déjà ouvert quand tu as pris le raccourci"), proof.Sentence);
+                KillAll("launcherv3"); // il se ferme, puis le jeu aussi : ce qui s'est passé reste affiché
+                if (longAgo) { Equal(proof.Sentence, ProofNow(s, t, engine, "jeuv3.exe").Sentence); KillAll("jeuv3"); Equal(proof.Sentence, ProofNow(s, t, engine, "jeuv3.exe").Sentence); }
+                KillAll("jeuv3"); File.Delete(signal + 1);
             }
             engine.Locks.Dispose();
 
@@ -1735,23 +1911,57 @@ namespace ProcessLight.Tests
             engine.Locks.Dispose();
         }
 
+        /// <summary>Le raccourci note le verrou pendant que ProcessLight relit la note d'avant : aucune des deux ne doit gêner l'autre.</summary>
+        private static void Test_verrou_launcher_note_ecrite_pendant_sa_lecture()
+        {
+            string note = Path.Combine(work, "note.lance"), cmd = Path.Combine(work, "note.cmd");
+            File.WriteAllText(note, "FFC"); File.WriteAllText(cmd, "@echo off\r\nfor /l %%i in (1,1,400) do (>\"%~dpn0.lance\" echo FFC verrou) || echo perdu\r\n");
+            using (Process writer = Process.Start(new ProcessStartInfo("cmd.exe", "/d /c \"\"" + cmd + "\"\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+            {
+                writer.ErrorDataReceived += delegate { }; writer.BeginErrorReadLine();
+                int reads = 0;
+                while (!writer.HasExited) { LaunchTrace seen = LaunchTrace.Read(note); if (seen.Unreadable != null) throw new Exception("illisible : " + seen.Unreadable); reads++; }
+                int lost = writer.StandardOutput.ReadToEnd().Split('\n').Count(l => l.StartsWith("perdu"));
+                True(reads > 50, "lectures : " + reads); True(lost == 0, lost + " notes perdues sur 400");
+            }
+        }
+
         /// <summary>Launcher verrouillé, mais jeu démarré par un service : il est né en dehors, avec tous ses cœurs.</summary>
         private static void Test_verrou_launcher_jeu_demarre_par_un_service()
         {
             Topology t = Topology.Detect();
             RuleStore s = Store("verrou-service");
             var engine = new Engine(s, t);
-            string report = Path.Combine(work, "v4.txt"), signal = Path.Combine(work, "signal-v4-");
+            string report = Path.Combine(work, "v4.txt"), signal = Path.Combine(work, "signal-v4-"), launcher = Role("launcherv4.exe", "--dormir", "20");
             Fake("servicev4.exe", "--lancer-quand \"" + signal + "\" \"" + Copy("jeuv4.exe") + "\" 0 " + Quoted(Rebel(report)));
             s.Save(LauncherRule("jeuv4.exe", "Jeu V4", t.WithoutCore0, "launcherv4.exe")); engine.Tick();
-            DoubleClick(s, "jeuv4.exe", Role("launcherv4.exe", "--dormir", "20")); WaitFor("launcherv4", 1);
-            engine.Tick(); Equal(t.WithoutCore0, engine.LauncherOf("jeuv4.exe").Held);
-            File.WriteAllText(signal + 1, "");
-            Equal(Topology.Hex(t.All), Escapes(report).Single()[0]);
-            Proof proof = ProofNow(s, t, engine, "jeuv4.exe");
-            Equal("Pas de preuve", proof.Word); Equal(Verdict.Waiting, proof.Verdict); Equal(true, engine.LauncherOf("jeuv4.exe").GameFromElsewhere);
-            Equal(null, s.LastTrace(s.Get("jeuv4.exe")));
-            KillAll("jeuv4"); KillAll("servicev4"); KillAll("launcherv4");
+            int game = 0;
+            foreach (bool closes in new[] { false, true }) // le launcher reste ouvert, ou se ferme dès que le jeu démarre
+            {
+                DoubleClick(s, "jeuv4.exe", launcher); Process opened = WaitFor("launcherv4", 1);
+                Proof proof = ProofNow(s, t, engine, "jeuv4.exe");
+                Equal(t.WithoutCore0, engine.LauncherOf("jeuv4.exe").Held); Equal(Verdict.Waiting, proof.Verdict); // prêt : l'échec d'avant ne compte plus
+                if (closes) { opened.Kill(); opened.WaitForExit(2000); }
+                File.WriteAllText(signal + ++game, "");
+                Equal(Topology.Hex(t.All), Escapes(report).Single()[0]);
+                if (!closes) { engine.Tick(); Equal(null, s.LastTrace(s.Get("jeuv4.exe"))); } // un seul passage : on ne l'accuse pas encore
+                proof = ProofNow(s, t, engine, "jeuv4.exe");
+                Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); Equal("Rien", proof.Seen);
+                True(proof.How.Contains("par servicev4.exe, hors du verrou de launcherv4") && proof.Next.Contains("Si tu l'as lancé depuis launcherv4, un autre programme le démarre à sa place"), proof.Sentence);
+                KillAll("jeuv4"); if (!closes) { opened.Kill(); opened.WaitForExit(2000); }
+                Equal(proof.Sentence, ProofNow(s, t, engine, "jeuv4.exe").Sentence); // de retour sur le Bureau, on voit encore pourquoi
+            }
+            // ProcessLight relancé entre-temps : c'est toujours écrit.
+            engine.Locks.Dispose(); s = Store("verrou-service"); engine = new Engine(s, t);
+            Equal("Sans verrou", ProofNow(s, t, engine, "jeuv4.exe").Word);
+            // Ouvert à la main, sans son launcher : la marche à suivre n'est pas la même.
+            engine.Tick(); DoubleClick(s, "jeuv4.exe", launcher); WaitFor("launcherv4", 1); engine.Tick();
+            Fake("explorerv4.exe", "--lancer-avec \"" + Copy("jeuv4.exe") + "\" \"--dormir 20\" 20"); WaitFor("jeuv4", 1);
+            True(ProofNow(s, t, engine, "jeuv4.exe").How.Contains("par explorerv4.exe, hors du verrou"), ProofNow(s, t, engine, "jeuv4.exe").How);
+            KillAll("explorerv4"); KillAll("jeuv4"); KillAll("servicev4"); KillAll("launcherv4");
+            // Règle changée ensuite : l'ancienne partie ne dit plus rien de la nouvelle règle.
+            s.Save(LauncherRule("jeuv4.exe", "Jeu V4", t.WithoutSmt, "launcherv4.exe"));
+            Equal(Verdict.Waiting, ProofNow(s, t, engine, "jeuv4.exe").Verdict);
             engine.Locks.Dispose();
         }
 
@@ -1811,7 +2021,7 @@ namespace ProcessLight.Tests
                 List<string[]> starts = Escapes(report);
                 True(starts.Count == 1, what + " : " + starts.Count + " démarrages"); Equal(wanted, starts[0][0]);
                 Proof proof = ProofNow(s, t, engine, "jeuv6.exe");
-                Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); True(proof.Next.Contains(reason), what + " : " + proof.Sentence);
+                True(proof.Word == "Sans verrou", what + " : « Sans verrou », obtenu " + proof.Word + ", " + proof.Sentence + " Note : " + File.ReadAllText(Path.ChangeExtension(s.LaunchFile("jeuv6.exe"), ".lance")) + " Ouverts : " + Mine("launcherv6").Count); Equal(Verdict.Problem, proof.Verdict); True(proof.Next.Contains(reason), what + " : " + proof.Sentence);
                 KillAll("launcherv6");
             };
             File.Delete(program); check("absent", "Le programme du verrou est absent, abîmé ou bloqué");
@@ -1846,6 +2056,31 @@ namespace ProcessLight.Tests
                 // Le programme du verrou seul : le fichier de lancement, lui, demanderait ensuite à Windows de l'ouvrir normalement, question comprise.
                 using (Process p = Spawn(Path.Combine(s.LaunchDirectory, RuleStore.LockName), Topology.Hex(t.WithoutCore0) + " \"" + admin + "\"")) { True(p.WaitForExit(5000), "pas de question posée"); Equal(100740, p.ExitCode); }
             }
+            // Tout le reste, avec un verrou de même taille qui rend le même refus : la vraie question de Windows bloquerait le test.
+            string program = Path.Combine(s.LaunchDirectory, RuleStore.LockName), stub = Path.Combine(work, "refusv7.exe"), report = Path.Combine(work, "v7.txt");
+            using (var compiler = new Microsoft.CSharp.CSharpCodeProvider())
+                Equal(0, compiler.CompileAssemblyFromSource(new System.CodeDom.Compiler.CompilerParameters { GenerateExecutable = true, OutputAssembly = stub }, "static class P { static int Main() { return 100740; } }").Errors.Count);
+            byte[] refusing = File.ReadAllBytes(stub); int size = File.ReadAllBytes(program).Length; True(refusing.Length <= size, "taille");
+            Array.Resize(ref refusing, size); File.WriteAllBytes(program, refusing);
+            var engine = new Engine(s, t); engine.Tick();
+            string launcher = Role("launcherv7.exe", "--lancer-quand", Path.Combine(work, "signal-v7-"), Copy("jeuv7.exe"), "0", Rebel(report)), never = "ProcessLight ne demande jamais ces droits : le verrou ne peut pas marcher ici.";
+            DoubleClick(s, "jeuv7.exe", launcher); WaitFor("launcherv7", 1); Thread.Sleep(600);
+            Equal(1, Mine("launcherv7").Count); // il s'ouvre quand même, une seule fois
+            Proof seen = ProofNow(s, t, engine, "jeuv7.exe");
+            Equal("Sans verrou", seen.Word); Equal(Verdict.Problem, seen.Verdict); True(seen.Next.EndsWith(never), seen.Sentence);
+            File.WriteAllText(Path.Combine(work, "signal-v7-1"), ""); Escapes(report);
+            seen = ProofNow(s, t, engine, "jeuv7.exe"); Equal("Sans verrou", seen.Word); True(seen.Next.EndsWith(never), seen.Sentence);
+            KillAll("launcherv7"); KillAll("jeuv7");
+            seen = ProofNow(s, t, engine, "jeuv7.exe"); True(seen.Verdict != Verdict.Same && seen.Next.EndsWith(never), seen.Sentence); // tout fermé : la raison reste
+            engine.Locks.Dispose();
+
+            // Launcher en administrateur : ProcessLight ne peut rien suivre, et le jeu paraît venir de nulle part. La raison reste la bonne.
+            engine = new Engine(s, t); engine.Tick();
+            DoubleClick(s, "jeuv7.exe", launcher); WaitFor("launcherv7", 1); KillAll("launcherv7"); Fake("jeuv7.exe", "--dormir 20");
+            seen = ProofNow(s, t, engine, "jeuv7.exe");
+            Equal("Sans verrou", seen.Word); Equal(Verdict.Problem, seen.Verdict); True(seen.Next.EndsWith(never), seen.Sentence);
+            KillAll("jeuv7"); engine.Locks.Dispose();
+
             Rule rule = s.Get("jeuv7.exe");
             var status = new LauncherStatus { State = LauncherState.Denied, ReadAt = DateTime.Now, Masks = new List<ulong> { t.All }, LockRefusal = 100740 };
             Proof proof = Check(s, t, new ProgramEntry { Exe = rule.Exe, Title = rule.Title }, status);
@@ -1953,8 +2188,25 @@ namespace ProcessLight.Tests
                 proof = seen(-60, locked, 0xFFFC); // option allumée pendant la partie : rien de rouge, rien de vert
                 Equal(Verdict.Waiting, proof.Verdict); True(proof.Next.StartsWith("Tu as changé la règle depuis."), proof.Sentence);
             }
-            // Partie finie sans le verrou : elle ne compte pas comme une réussite.
-            seen(5, null, 0xFFFC); game.Count = 0; Equal(Verdict.Waiting, Check(s, t, game, new LauncherStatus()).Verdict);
+            proof = seen(5, RuleStore.LockLate, 0xFFFC);
+            Equal("Sans verrou", proof.Word); True(proof.Next.Contains("BSG était déjà ouvert quand tu as pris le raccourci"), proof.Sentence);
+            // Né hors du groupe : ses cœurs sont inconnus, et le programme qui l'a démarré est nommé, espaces compris.
+            proof = seen(5, RuleStore.LockOutside + " Service du jeu.exe", 0);
+            Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); Equal("Rien", proof.Seen); True(proof.How.Contains("par Service du jeu.exe, hors du verrou de BSG"), proof.How);
+            proof = seen(5, RuleStore.LockOutside, 0);
+            Equal("Sans verrou", proof.Word); True(proof.How.Contains("hors du verrou de BSG") && !proof.How.Contains(" par "), proof.How);
+            proof = seen(5, RuleStore.LockOutside + " explorer.exe", 0);
+            True(proof.Next.StartsWith("Lance-le depuis BSG"), proof.Sentence);
+            Equal(Verdict.Waiting, seen(-60, RuleStore.LockOutside + " a.exe", 0).Verdict); // règle changée depuis
+            True(seen(5, RuleStore.LockMissed + " 100740", 0).Next.EndsWith("le verrou ne peut pas marcher ici."), "raison gardée sans les cœurs");
+            // Partie finie sans le verrou : elle ne compte pas comme une réussite, et on voit encore pourquoi.
+            foreach (string locked in new[] { null, RuleStore.LockLate, RuleStore.LockMissed + " 5" })
+            {
+                game.Count = 1; proof = seen(5, locked, 0xFFFC); game.Count = 0;
+                Equal("Sans verrou", proof.Word); Equal(proof.Sentence, Check(s, t, game, new LauncherStatus()).Sentence);
+                var ready = new LauncherStatus { State = LauncherState.Applied, ReadAt = DateTime.Now, Masks = new List<ulong> { 0xFFFC }, Held = 0xFFFC };
+                Equal(Verdict.Waiting, Check(s, t, game, ready).Verdict); // rouvert avec le raccourci : la partie d'avant ne compte plus
+            }
             seen(5, RuleStore.LockTaken, 0xFFFC); Equal(Verdict.Same, Check(s, t, game, new LauncherStatus()).Verdict); game.Count = 1;
 
             // Option éteinte : comme avant. Si le raccourci d'un autre jeu l'a verrouillé, les cœurs sont bons et le verrou est dit.
@@ -2006,6 +2258,20 @@ namespace ProcessLight.Tests
             // Ouvert normalement : pas de verrou, et la page le dit encore.
             Process plain = Fake("launcherpage.exe", "--dormir 20"); engine.Tick(); again();
             Equal(true, shown("MakeShortcut")); True(text("LauncherText").Contains("seulement avec le raccourci"), text("LauncherText")); plain.Kill(); plain.WaitForExit(2000);
+
+            // Il réclame les droits administrateur : reprendre le raccourci n'y changera rien, la page ne le propose donc plus, même une fois tout fermé.
+            Action admin = delegate
+            {
+                engine.Tick(); again();
+                Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher"));
+                True(text("LauncherText").StartsWith("launcherpage réclame les droits administrateur, que ProcessLight ne demande jamais") && text("LauncherText").EndsWith("Éteins « Verrouiller ces cœurs », puis enregistre."), text("LauncherText"));
+                True(text("ProofWord") != "Identique" && text("ProofWord") != "Identique au lancement", text("ProofWord"));
+            };
+            string note = Path.ChangeExtension(s.LaunchFile("jeupage.exe"), ".lance");
+            Thread.Sleep(50); File.WriteAllText(note, Topology.Hex(t.WithoutCore0) + " echec 100740");
+            plain = Fake("launcherpage.exe", "--dormir 20"); admin(); Equal("Sans verrou", text("ProofWord"));
+            plain.Kill(); plain.WaitForExit(2000); admin();
+            File.Delete(note); engine.Tick(); again(); Equal(true, shown("MakeShortcut"));
             using (Process p = Process.Start(new ProcessStartInfo(link) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized })) { }
             WaitFor("launcherpage", 1); engine.Tick(); again();
             Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher")); Equal("Lance le jeu depuis launcherpage, comme d'habitude.", text("LauncherText"));
@@ -3597,6 +3863,13 @@ namespace ProcessLight.Tests
             Equal(false, new Updater(program, new Version(1, 0), null).Due(true)); // aucun dépôt : ne cherche jamais
         }
 
+        /// <summary>Supprime ce fichier dès qu'il existe et que plus personne ne l'écrit.</summary>
+        private static bool Gone(string file)
+        {
+            if (!File.Exists(file)) return false;
+            try { File.Delete(file); return true; } catch (IOException) { return false; }
+        }
+
         private static void Test_mise_a_jour_remplace_le_programme_ouvert_et_le_rouvre()
         {
             string program = Build("maj é (x86)", "1.0.0.0"), next = Build("maj-suivante", "1.1.0.0");
@@ -3611,10 +3884,10 @@ namespace ProcessLight.Tests
                 Equal(false, old.HasExited);
 
                 string trace = program + ".lance";
-                File.Delete(trace);
+                for (int i = 0; i < Patience && !Gone(trace); i++) Thread.Sleep(50); // écrit par l'ancienne version à son démarrage
                 Equal(null, u.Restart(new[] { "--donnees", @"C:\Mes règles\", "" }));
                 WaitFor("ProcessLight", 2);
-                for (int i = 0; i < 100 && !File.Exists(trace); i++) Thread.Sleep(50);
+                for (int i = 0; i < Patience && !File.Exists(trace); i++) Thread.Sleep(50);
                 Thread.Sleep(100);
                 Equal(@"1.1.0.0|--donnees|C:\Mes règles\|", File.ReadAllText(trace));
 
@@ -3818,10 +4091,17 @@ namespace ProcessLight.Tests
             showLock(new LauncherStatus { State = LauncherState.UsedByOtherGame, OtherGame = "Arena Breakout", Masks = new List<ulong> { t.WithoutSmt }, Held = t.WithoutSmt }, "15-verrou-launcher-autre-jeu");
             showLock(new LauncherStatus { State = LauncherState.Applied, Masks = new List<ulong> { t.WithoutCore0 }, LockRefusal = 100005 }, "15-verrou-launcher-refuse");
             ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "15-verrou-launcher-refuse-petite-fenetre"); ui.Window.Width = 1060; ui.Window.Height = 1000;
+            showLock(new LauncherStatus { State = LauncherState.Applied, Masks = new List<ulong> { t.WithoutCore0 }, OpenedBefore = true, Unlocked = true }, "15-verrou-launcher-deja-ouvert");
+            ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "15-verrou-launcher-deja-ouvert-petite-fenetre"); ui.Window.Width = 1060; ui.Window.Height = 1000;
+            showLock(new LauncherStatus { State = LauncherState.Applied, Masks = new List<ulong> { t.WithoutCore0 }, LockRefusal = Proof.NeedsAdmin }, "15-verrou-launcher-administrateur");
+            showLock(new LauncherStatus { State = LauncherState.Closed, LockRefusal = Proof.NeedsAdmin }, "15-verrou-launcher-administrateur-ferme");
             tarkov.Count = 1; tarkov.Started = DateTime.Now; store.NoteHeritage(tarkov.Exe, t.WithoutCore0, tarkov.Started, RuleStore.LockTaken);
             showLock(new LauncherStatus { State = LauncherState.Applied, Masks = new List<ulong> { t.WithoutCore0 }, Held = t.WithoutCore0 }, "15-verrou-launcher-en-jeu");
             store.NoteHeritage(tarkov.Exe, t.WithoutCore0, tarkov.Started, RuleStore.LockUnseen);
             showLock(new LauncherStatus { State = LauncherState.Applied, Masks = new List<ulong> { t.WithoutCore0 } }, "15-verrou-launcher-pas-de-preuve");
+            store.NoteHeritage(tarkov.Exe, 0, tarkov.Started, RuleStore.LockOutside + " service.exe");
+            showLock(new LauncherStatus { State = LauncherState.Applied, Masks = new List<ulong> { t.WithoutCore0 }, Held = t.WithoutCore0 }, "15-verrou-launcher-par-un-service");
+            ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "15-verrou-launcher-par-un-service-petite-fenetre"); ui.Window.Width = 1060; ui.Window.Height = 1000;
             states.Remove(tarkov.Exe); store.Delete(tarkov.Exe);
             store.Save(new Rule { Exe = "EscapeFromTarkov.exe", Title = "Escape from Tarkov", Protected = true, MaskValue = t.WithoutCore0, Launcher = "bsg" });
             ui.Window.Height = 860;
@@ -3891,6 +4171,23 @@ namespace ProcessLight.Tests
             ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "13-tout-remettre-termine-petite-fenetre");
             ui.Window.Close();
             hub.Dispose();
+            PreviewWithoutSmt(folder, t);
+        }
+
+        /// <summary>SMT coupé dans le BIOS : la règle verrouillée de Tarkov, faite pour 16 threads, sur 8.</summary>
+        private static void PreviewWithoutSmt(string folder, Topology before)
+        {
+            var after = new Topology(Enumerable.Range(0, 8).Select(i => 1UL << i));
+            Store("apercu-8", before).Save(new Rule { Exe = "EscapeFromTarkov.exe", Title = "Escape from Tarkov", Protected = true, MaskValue = before.WithoutCore0, Launcher = "bsg", CoreLock = true });
+            RuleStore store = Store("apercu-8", after);
+            var ui = Ui(Watching(store, new Engine(store, after), new SteamLink(store, store.DataDirectory, FakeSteam("steam-apercu-8", Config), () => true, id => true), after), Short("apercu-8", new FakePower()));
+            ui.Window.WindowStartupLocation = WindowStartupLocation.Manual;
+            ui.Window.Left = -4000; ui.Window.ShowInTaskbar = false; ui.Window.ShowActivated = false; ui.Window.Height = 1000;
+            ui.Window.Show();
+            var programs = new List<ProgramEntry> { new ProgramEntry { Exe = "EscapeFromTarkov.exe", Title = "Escape from Tarkov", Kind = Kind.Protected, Locked = true, Family = "bsg", Count = 1, HasWindow = true, Cpu = 23, Started = DateTime.Now } };
+            ui.Update(programs); ui.Select("EscapeFromTarkov.exe"); ui.Update(programs);
+            Capture(ui, folder, "16-suspendue-smt-coupe");
+            ui.Window.Close();
         }
 
         private static Reset ResetOf(MainWindow ui) { return (Reset)typeof(MainWindow).GetField("reset", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(ui); }
@@ -3952,34 +4249,55 @@ namespace ProcessLight.Tests
             return p;
         }
 
+        /// <summary>Fois 50 ms, soit 15 secondes. Un faux programme, neuf et sans signature, a déjà mis 10,7 s à démarrer, sans doute retenu par l'antivirus.</summary>
+        private const int Patience = 300;
+
         /// <summary>Attend un faux programme lancé depuis le dossier d'essai, jamais un programme de l'utilisateur.</summary>
         private static Process WaitFor(string name, int count)
         {
-            for (int i = 0; i < 100; i++)
+            DateTime asked = DateTime.Now;
+            for (int i = 0; i < Patience; i++)
             {
                 List<Process> found = Mine(name);
-                if (found.Count >= count) { started.AddRange(found); return found[0]; }
+                if (found.Count >= count) return found[0];
                 Thread.Sleep(50);
             }
-            throw new Exception(name + " n'a pas démarré");
+            throw new Exception(name + " n'a pas démarré, demandé à " + asked.ToString("HH:mm:ss.fff") + ". Ouverts : " + string.Join(" ; ", ProcessScanner.Snapshot().Where(p => p.CreateTime > asked.AddSeconds(-3).ToFileTime() || p.Name.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase)).Select(p => p.Name + " " + p.Pid + " né à " + DateTime.FromFileTime(p.CreateTime).ToString("HH:mm:ss.fff") + " de " + p.ParentPid)));
         }
 
-        /// <summary>Reconnus à leur dossier sans en ouvrir aucun : l'utilisateur joue peut-être au vrai cs2.exe pendant les tests.</summary>
         private static List<Process> Mine(string name)
         {
-            string home = NtPath.Of(work);
             var found = new List<Process>();
-            foreach (ProcInfo p in ProcessScanner.Snapshot().Where(p => p.Name.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase) && (ProcessScanner.PathOf(p) ?? "").StartsWith(home, StringComparison.OrdinalIgnoreCase)))
+            foreach (ProcInfo p in ProcessScanner.Snapshot().Where(p => p.Name.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase)))
                 try
                 {
-                    Process mine = Process.GetProcessById(p.Pid);
-                    if (mine.MainModule != null) found.Add(mine);
+                    Process mine = Hold(p);
+                    if (mine != null && mine.MainModule != null) found.Add(mine);
                 }
-                catch (ArgumentException) { } // fermé entre-temps
                 catch (System.ComponentModel.Win32Exception) { } // en train de naître : fermer son parent maintenant l'en empêcherait
                 catch (NullReferenceException) { }
                 catch (InvalidOperationException) { }
             return found;
+        }
+
+        /// <summary>
+        /// Ce programme, s'il vient du dossier d'essai ; sinon null, sans l'avoir ouvert : l'utilisateur joue peut-être au vrai cs2.exe pendant les tests.
+        /// Tant qu'on le tient, Windows ne redonne pas son numéro : l'emplacement relu ensuite est donc bien le sien.
+        /// </summary>
+        private static Process Hold(ProcInfo p)
+        {
+            Func<bool> here = () => (ProcessScanner.PathOf(p) ?? "").StartsWith(home, StringComparison.OrdinalIgnoreCase);
+            if (!here()) return null;
+            try
+            {
+                Process held = Process.GetProcessById(p.Pid);
+                if (held.Handle != IntPtr.Zero && here()) return held;
+                held.Dispose();
+            }
+            catch (ArgumentException) { } // fermé entre-temps
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            return null;
         }
 
         private static void KillAll(string name) { foreach (Process p in Mine(name)) { p.Kill(); p.WaitForExit(2000); } }
