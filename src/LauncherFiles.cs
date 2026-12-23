@@ -51,9 +51,9 @@ namespace ProcessLight
                 {
                     if (Known(family) == null && IsLauncher(family, path))
                     {
-                        var next = new Dictionary<string, string>(known);
+                        var next = new Dictionary<string, string>(Notes);
                         next[family] = path;
-                        Disk.Write(file, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(next));
+                        Save(next);
                         known = next;
                     }
                     refused.Remove(family);
@@ -67,17 +67,43 @@ namespace ProcessLight
                 }
         }
 
+        /// <summary>Retient un launcher dont plus aucune règle n'a besoin : à oublier avec Retry.</summary>
+        /// <param name="wanted">Launchers dont une règle a besoin.</param>
+        public bool HasLeftovers(ICollection<string> wanted)
+        {
+            bool found = false;
+            lock (gate) Try(delegate { found = Notes.Keys.Any(f => !wanted.Contains(f)); }); // illisible pour l'instant : on verra au prochain passage
+            return found;
+        }
+
         /// <summary>Réessaie ce que le disque a refusé : le launcher est peut-être fermé depuis, et rien d'autre ne le ferait.</summary>
-        /// <param name="wanted">Launchers dont une règle a besoin. Les autres sont oubliés, leur refus ne gêne plus personne.</param>
+        /// <param name="wanted">Launchers dont une règle a besoin. Les autres sont oubliés, sur le disque aussi.</param>
         public void Retry(ICollection<string> wanted)
         {
             lock (gate)
             {
                 foreach (string family in refused.Keys.Where(f => !wanted.Contains(f)).ToList()) refused.Remove(family);
                 foreach (var note in refused.ToList()) Note(note.Key, note.Value);
-                if (refused.Count == 0) LastError = null;
+                string refusal = null;
+                try { Forget(wanted); }
+                catch (Exception e)
+                {
+                    if (!Disk.Refused(e)) throw;
+                    refusal = e.Message;
+                }
+                if (refused.Count == 0) LastError = refusal;
             }
         }
+
+        private void Forget(ICollection<string> wanted)
+        {
+            Dictionary<string, string> next = Notes.Where(n => wanted.Contains(n.Key)).ToDictionary(n => n.Key, n => n.Value);
+            if (next.Count == Notes.Count) return;
+            if (next.Count == 0) File.Delete(file); else Save(next);
+            known = next;
+        }
+
+        private void Save(Dictionary<string, string> notes) { Disk.Write(file, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(notes)); }
 
         /// <summary>Le fichier de ce launcher : celui qu'on a déjà vu, sinon celui que Windows dit installé, sinon celui qu'ouvre une icône du Bureau ou du menu Démarrer.</summary>
         /// <returns>Null s'il est introuvable.</returns>
@@ -99,12 +125,20 @@ namespace ProcessLight
             using (Process.Start(new ProcessStartInfo(launchFile, "\"" + launcher + "\"") { WorkingDirectory = Path.GetDirectoryName(launcher), UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized })) { }
         }
 
+        private Dictionary<string, string> Notes
+        {
+            get
+            {
+                string aside;
+                // Illisible, il est mis de côté et rien n'est perdu : les launchers seront retrouvés.
+                return known = known ?? Disk.Load<Dictionary<string, string>>(file, out aside) ?? new Dictionary<string, string>();
+            }
+        }
+
         private string Known(string family)
         {
-            string aside, path;
-            // Illisible, il est mis de côté et rien n'est perdu : les launchers seront retrouvés.
-            if (known == null) known = Disk.Load<Dictionary<string, string>>(file, out aside) ?? new Dictionary<string, string>();
-            return known.TryGetValue(family, out path) && IsLauncher(family, path) ? path : null;
+            string path;
+            return Notes.TryGetValue(family, out path) && IsLauncher(family, path) ? path : null;
         }
 
         /// <summary>Ce fichier existe, et ouvre ce launcher.</summary>

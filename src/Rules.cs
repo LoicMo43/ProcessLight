@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -187,6 +188,8 @@ namespace ProcessLight
         private readonly string launchDir;
         private readonly Dictionary<string, Rule> rules = new Dictionary<string, Rule>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> launchErrors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Fichiers de lancement, sans leur extension, que Steam a pu retenir : ceux de ses jeux, et ceux dont on ne sait plus d'où ils viennent.</summary>
+        private readonly HashSet<string> viaSteam = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Renseigné si le fichier de règles, ou une partie, était illisible : c'est là que l'ancien a été mis de côté.</summary>
         public string RecoveredFrom { get; private set; }
@@ -194,6 +197,10 @@ namespace ProcessLight
         public string Loss { get; private set; }
         /// <summary>Fichiers de lancement que le disque a refusés, et pourquoi : le jeu partirait avec ses anciens cœurs, ou pas du tout.</summary>
         public List<KeyValuePair<string, string>> LaunchErrors { get { lock (gate) return launchErrors.ToList(); } }
+        /// <summary>Pourquoi un fichier laissé par une règle supprimée n'a pas pu être effacé, ou null. On réessaie à chaque passage.</summary>
+        public string SweepError { get; private set; }
+        /// <summary>Où ProcessLight crée ses raccourcis. Null dans les tests, qui y mettent le leur.</summary>
+        public string Desktop;
 
         public RuleStore(string dataDir, Topology topology)
         {
@@ -252,7 +259,7 @@ namespace ProcessLight
                     foreach (string exe in touched) TryWriteLaunchFile(exe);
                     throw;
                 }
-                finally { DropUnusedLock(); }
+                finally { Sweep(null); }
             }
         }
 
@@ -261,6 +268,7 @@ namespace ProcessLight
             Rule old;
             rules.TryGetValue(rule.Exe, out old);
             // Règle suspendue : Steam appellera quand même ce fichier, le jeu doit démarrer.
+            if (rule.UsesSteam) viaSteam.Add(NameOf(rule));
             if (rule.Protected) WriteLaunchFile(rule.Exe, Outdated(rule) ? (ulong?)null : rule.MaskValue, rule);
             else if (old != null && old.Protected) WriteLaunchFile(rule.Exe, null);
             if (old == null || old.LauncherKey != rule.LauncherKey) File.Delete(HeritageFile(rule.Exe)); // noté pour un autre launcher
@@ -278,7 +286,7 @@ namespace ProcessLight
             {
                 foreach (Rule old in gone)
                 {
-                    // Steam appelle peut-être encore ce fichier : on le garde, sans restriction, pour que le jeu démarre toujours.
+                    // Steam appelle peut-être encore ce fichier : sans restriction en attendant que Sweep puisse l'effacer, pour que le jeu démarre toujours.
                     if (old.Protected) WriteLaunchFile(old.Exe, null);
                     rules.Remove(old.Exe);
                 }
@@ -377,13 +385,52 @@ namespace ProcessLight
             launchErrors.Remove(exe);
         }
 
-        /// <summary>Le programme du verrou ne reste sur le disque que si une règle s'en sert. Une règle suspendue compte : son fichier de lancement l'appelle encore.</summary>
-        private void DropUnusedLock()
+        /// <summary>
+        /// Efface ce qu'aucune règle n'utilise plus : traces, notes, programme du verrou, fichiers de lancement et raccourcis qui les ouvrent.
+        /// À refaire à chaque passage : Steam peut n'être fermé que demain, et un fichier être tenu un instant par le jeu qui démarre.
+        /// </summary>
+        /// <param name="unused">Dit si plus rien n'appelle ce fichier de lancement, sans lequel le jeu ne démarrerait plus ; sa deuxième valeur dit si Steam a pu le retenir. Null : on ne le sait pas, ils restent.</param>
+        public void Sweep(Func<string, bool, bool> unused)
         {
-            if (rules.Values.Any(r => r.Locks)) return;
-            try { File.Delete(Path.Combine(launchDir, LockName)); }
-            catch (Exception e) { if (!Disk.Refused(e)) throw; } // en train de lancer un jeu : il partira à la prochaine modification
+            lock (gate)
+            {
+                string refusal = null;
+                Action<Action> attempt = delegate(Action action)
+                {
+                    try { action(); }
+                    catch (Exception e)
+                    {
+                        if (!Disk.Refused(e) && !(e is ExternalException)) throw;
+                        refusal = refusal ?? e.Message;
+                    }
+                };
+                var used = new HashSet<string>(rules.Values.Where(r => r.Protected).Select(NameOf), StringComparer.OrdinalIgnoreCase);
+                string[] files = new string[0];
+                attempt(delegate { files = Directory.GetFiles(launchDir); });
+                foreach (string file in files)
+                    attempt(delegate
+                    {
+                        string name = Path.GetFileNameWithoutExtension(file), kind = Path.GetExtension(file).ToLowerInvariant();
+                        if (Path.GetFileName(file).Equals(LockName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            // Une règle suspendue compte : son fichier de lancement l'appelle encore.
+                            if (!rules.Values.Any(r => r.Locks)) File.Delete(file);
+                        }
+                        else if (kind == ".tmp") File.Delete(file); // écriture coupée par un arrêt brutal
+                        else if (used.Contains(name)) return;
+                        else if (kind == ".lance" || kind == ".refus" || kind == ".herite") File.Delete(file);
+                        else if (kind == ".cmd" && unused != null && unused(file, viaSteam.Contains(name)))
+                        {
+                            foreach (string link in Shortcut.To(Desktop, file)) File.Delete(link); // il n'ouvrirait plus rien
+                            File.Delete(file);
+                            viaSteam.Remove(name);
+                        }
+                    });
+                SweepError = refusal;
+            }
         }
+
+        private string NameOf(Rule rule) { return Path.GetFileNameWithoutExtension(LaunchFile(rule.Exe)); }
 
         /// <summary>Met ce fichier en accord avec les règles sans arrêter l'appelant : un refus est retenu dans LaunchErrors.</summary>
         private void TryWriteLaunchFile(string exe)
@@ -440,6 +487,8 @@ namespace ProcessLight
                 rules[rule.Exe] = rule;
                 if (rule.Protected) TryWriteLaunchFile(rule.Exe);
             }
+            var others = new HashSet<string>(rules.Values.Where(r => r.Protected && !r.UsesSteam).Select(NameOf), StringComparer.OrdinalIgnoreCase);
+            viaSteam.UnionWith(Directory.GetFiles(launchDir, "*.cmd").Select(Path.GetFileNameWithoutExtension).Where(n => !others.Contains(n)));
             if (broken.Count == 0) return;
             // La prochaine modification les effacerait : le fichier est copié avant.
             RecoveredFrom = Disk.KeepCopy(file);

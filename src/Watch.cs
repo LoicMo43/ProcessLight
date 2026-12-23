@@ -62,11 +62,14 @@ namespace ProcessLight
                 retryFiles = clock() + RetryDelay;
                 Journal.Guard("l'écriture des fichiers de lancement", Store.RetryLaunchFiles);
             }
-            if (Engine.Files.LastError != null && clock() >= retryLaunchers)
-            {
-                retryLaunchers = clock() + RetryDelay;
-                Journal.Guard("la note de l'emplacement des launchers", delegate { Engine.Files.Retry(Store.All().Where(r => r.LauncherKey != null && string.IsNullOrEmpty(r.LauncherPath)).Select(r => r.Launcher).ToList()); });
-            }
+            if (clock() >= retryLaunchers)
+                Journal.Guard("la note de l'emplacement des launchers", delegate
+                {
+                    List<string> wanted = Store.All().Where(r => r.LauncherKey != null && string.IsNullOrEmpty(r.LauncherPath)).Select(r => r.Launcher).ToList();
+                    if (Engine.Files.LastError == null && !Engine.Files.HasLeftovers(wanted)) return;
+                    retryLaunchers = clock() + RetryDelay;
+                    Engine.Files.Retry(wanted);
+                });
             // Fenêtre fermée, ni appli ni launcher à régler, et rien à rendre : on ne regarde même pas la liste des programmes.
             if (windowVisible || Store.NeedsWatching || Engine.HasOriginals || Engine.OriginalsError != null || Engine.Folders.LastError != null)
                 Journal.Guard("la lecture des programmes ouverts", delegate { programs = Engine.Tick(); });
@@ -78,6 +81,7 @@ namespace ProcessLight
                 // Les règles sont jugées même sans cette liste : une règle Steam suspendue ou refusée se voit sans elle.
                 var undecided = new HashSet<string>();
                 List<Alert> found = Failing(programs ?? new List<ProgramEntry>(), undecided);
+                alerts.Forget(RuleSubject, Store.All().Select(SubjectOf).ToList());
                 News = alerts.Look(found.Concat(Troubles).Concat(Errors).ToList(), undecided, clock());
             });
             return programs;
@@ -98,6 +102,9 @@ namespace ProcessLight
                 ?? new ProgramEntry { Exe = rule.Exe, Title = rule.Title, AppId = rule.AppId, Kind = rule.Protected ? Kind.Protected : Kind.Normal, Locked = Catalog.FindGame(rule.Exe) != null };
         }
 
+        private const string RuleSubject = "regle|";
+        private static string SubjectOf(Rule rule) { return RuleSubject + rule.Exe.ToLowerInvariant() + "|" + rule.Updated + "|"; } // enregistrée à nouveau, c'est une autre règle
+
         /// <param name="undecided">Reçoit les règles qui attendent : ni en échec, ni prouvées.</param>
         private List<Alert> Failing(List<ProgramEntry> open, HashSet<string> undecided)
         {
@@ -105,7 +112,7 @@ namespace ProcessLight
             foreach (Rule rule in Store.All())
             {
                 Proof proof = ProofOf(rule, EntryOf(rule, open));
-                string subject = "regle|" + rule.Exe.ToLowerInvariant() + "|" + rule.Updated + "|"; // enregistrée à nouveau, c'est une autre règle
+                string subject = SubjectOf(rule);
                 if (proof.Verdict == Verdict.Problem) found.Add(new Alert { Exe = rule.Exe, Title = rule.Title + " : " + proof.Word, Text = proof.Sentence, Key = subject + proof.Word });
                 else if (proof.Verdict == Verdict.Waiting) undecided.Add(subject);
             }
@@ -146,6 +153,7 @@ namespace ProcessLight
                 add("ProcessLight n'arrive pas à préparer ou à relire le verrou des launchers", Engine.Locks.LastError);
                 add("ProcessLight n'arrive pas à retenir où sont tes launchers", Engine.Files.LastError);
                 foreach (var refused in Store.LaunchErrors) add("Le fichier de lancement de " + refused.Key + " n'a pas pu être écrit", refused.Value);
+                add("ProcessLight n'arrive pas à effacer ce qu'une règle supprimée a laissé", Store.SweepError);
                 add("Les cœurs d'origine des applis réglées n'ont pas pu être notés", Engine.OriginalsError);
                 add("Les cœurs reçus par " + Engine.HeritageGame + " n'ont pas pu être notés", Engine.HeritageError);
                 lock (signaled) foreach (var s in signaled) add(s.Key, s.Value);

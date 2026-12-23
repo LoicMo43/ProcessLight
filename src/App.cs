@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -108,6 +109,17 @@ namespace ProcessLight
         public static List<string> Find(string folder, string launchDirectory)
         {
             return Read(Directory.Exists(folder) ? Directory.GetFiles(folder, "*.lnk") : new string[0]).Where(l => l.Target.StartsWith(launchDirectory + "\\", StringComparison.OrdinalIgnoreCase)).Select(l => l.File).ToList();
+        }
+
+        /// <summary>Raccourcis de ce dossier qui ouvrent ce fichier de lancement, même renommés.</summary>
+        /// <param name="folder">Null : aucun.</param>
+        public static List<string> To(string folder, string launchFile)
+        {
+            if (folder == null || !Directory.Exists(folder)) return new List<string>();
+            // Son nom est écrit en clair dans le raccourci, un octet ou deux par lettre : ceux qui ne l'ont pas ne sont pas ouverts.
+            string name = Path.GetFileName(launchFile);
+            var candidates = Directory.GetFiles(folder, "*.lnk").Where(l => Disk.Read(l, Encoding.GetEncoding(28591)).Replace("\0", "").IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            return Read(candidates).Where(l => l.Target.Equals(launchFile, StringComparison.OrdinalIgnoreCase)).Select(l => l.File).ToList();
         }
 
         /// <summary>Ce qu'ouvrent ces raccourcis. Ceux qui sont abîmés n'ouvrent déjà plus rien : ils sont laissés de côté.</summary>
@@ -229,6 +241,7 @@ namespace ProcessLight
                         if (!Tell("ProcessLight ne peut pas démarrer sans tes règles, et Windows refuse de les ouvrir.\n\n" + e.Message, true)) return 1;
                     }
                 }
+                store.Desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 var autoStart = new AutoStart("ProcessLight" + instance, "\"" + self.Location + "\" --fond" + (again.Length == 0 ? "" : " " + Updater.CommandLine(again)));
                 if (usual)
                 {
@@ -276,7 +289,7 @@ namespace ProcessLight
             var shortThreads = new ShortThreads(watch.Store.DataDirectory, power);
             if (shortThreads.RecoveredFrom != null) watch.Journal.Add("Les réglages des threads courts étaient illisibles : les valeurs d'origine notées sont perdues pour ProcessLight. Le fichier a été mis de côté ici : " + shortThreads.RecoveredFrom);
             var hotkeys = new Hotkeys(shortThreads);
-            var reset = new Reset(watch, shortThreads, hotkeys, autoStart, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            var reset = new Reset(watch, shortThreads, hotkeys, autoStart, watch.Store.Desktop);
             var main = new MainWindow(watch, shortThreads, hotkeys, updater, autoStart, reset);
             Window window = main.Window;
 

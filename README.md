@@ -205,7 +205,7 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 |---|---|
 | `regles.json` | tes règles |
 | `lancement\` | les fichiers que Steam ou ProcessLight appelle pour lancer un jeu ou un launcher avec ses cœurs, la trace du dernier lancement, et `ProcessLight.Verrou.exe` si une règle utilise le verrou |
-| `launchers.json` | où sont tes launchers, pour les rouvrir sans te le demander |
+| `launchers.json` | où sont les launchers de tes règles, pour les rouvrir sans te le demander |
 | `sauvegarde-steam\` | les fichiers de Steam, copiés avant chaque modification |
 | `coeurs-origine.json` | les cœurs qu'avaient les programmes ouverts avant leur règle |
 | `threads-courts.json` | ton choix pour les threads courts, et les valeurs d'origine |
@@ -228,7 +228,15 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 - Si tu enregistres une règle ou que tu règles à nouveau les threads courts avant la fin, tu continues avec ProcessLight : il garde ce choix et le démarrage avec Windows.
 - Un raccourci « (ProcessLight) » que tu as déplacé hors du Bureau reste à supprimer à la main.
 
-**Supprimer une seule règle** est sans risque, même si Steam est ouvert : le jeu démarre alors avec tous ses cœurs. Une appli ouverte retrouve les cœurs qu'elle avait avant la règle, même si ProcessLight a été relancé ou mis à jour depuis. S'il ne les connaît pas, il lui rend tous les cœurs.
+### Supprimer une seule règle
+
+C'est sans risque, même si Steam est ouvert. Une appli ouverte retrouve les cœurs qu'elle avait avant la règle, même si ProcessLight a été relancé ou mis à jour depuis. S'il ne les connaît pas, il lui rend tous les cœurs.
+
+Les fichiers de la règle partent avec elle : la trace du dernier lancement, son raccourci sur le Bureau, l'emplacement du launcher et `ProcessLight.Verrou.exe` si aucune autre règle ne s'en sert, et ce qui était noté sur ses programmes. Ceux que les versions d'avant laissaient sont effacés aussi, à l'ouverture de ProcessLight.
+
+- **Un jeu Steam garde son fichier de lancement jusqu'à la fermeture de Steam.** Steam l'appelle encore : l'effacer plus tôt empêcherait le jeu de démarrer. D'ici là, le jeu démarre avec tous ses cœurs.
+- Si tu as collé la ligne de ProcessLight à la main d'une façon qu'il ne reconnaît pas, ou dans un jeu ajouté à Steam à la main, il te demande de l'effacer, puis fait le reste.
+- `sauvegarde-steam` reste : ce sont les copies de tes fichiers Steam entiers, avec les options de tous tes jeux, pas seulement celui de la règle.
 
 ## Si tu utilisais Winlight
 

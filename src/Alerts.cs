@@ -48,6 +48,16 @@ namespace ProcessLight
             });
         }
 
+        /// <summary>Oublie tout de suite ce qui a été annoncé sur les règles qui n'existent plus : ces problèmes-là ne reviendront pas.</summary>
+        /// <param name="kind">Début commun aux sujets des règles.</param>
+        /// <param name="subjects">Sujets des règles qui existent.</param>
+        public void Forget(string kind, ICollection<string> subjects)
+        {
+            foreach (string key in announced.Keys.Where(k => k.StartsWith(kind, StringComparison.Ordinal) && !subjects.Contains(SubjectOf(k))).ToList()) announced.Remove(key);
+        }
+
+        private static string SubjectOf(string key) { return key.Substring(0, key.LastIndexOf('|') + 1); }
+
         /// <summary>À appeler à chaque passage.</summary>
         /// <param name="now">Tous les problèmes du moment.</param>
         /// <param name="undecided">Sujets dont on ne peut rien dire en ce moment : la règle d'un programme fermé n'est pas réparée pour autant.</param>
@@ -61,7 +71,7 @@ namespace ProcessLight
 
             foreach (string key in announced.Keys.ToList())
             {
-                if (keys.Contains(key) || undecided.Contains(key.Substring(0, key.LastIndexOf('|') + 1))) announced[key] = null;
+                if (keys.Contains(key) || undecided.Contains(SubjectOf(key))) announced[key] = null;
                 else if (announced[key] == null) announced[key] = clock;
                 else if (clock - announced[key] >= Settled) announced.Remove(key);
             }
@@ -70,7 +80,7 @@ namespace ProcessLight
 
             // Une erreur imprévue est déjà dans le journal : après un redémarrage, elle n'existe plus.
             string text = string.Join("\r\n", announced.Keys.Where(k => !now.Any(a => a.Certain && a.Key == k)).OrderBy(k => k, StringComparer.Ordinal));
-            if (text != written) Try(delegate { Disk.Write(file, text); written = text; });
+            if (text != written) Try(delegate { if (text.Length == 0) File.Delete(file); else Disk.Write(file, text); written = text; });
             return news;
         }
 

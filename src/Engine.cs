@@ -240,6 +240,7 @@ namespace ProcessLight
                 List<Rule> gone = exes.Select(store.Get).Where(r => r != null).ToList();
                 store.Delete(gone.Select(r => r.Exe));
                 List<ProgramEntry> latest = Tick();
+                originals.Rewrite();
                 back = returned.Where(b => b.Result != ApplyResult.Gone && gone.Any(r => r.Protected ? r.Launches(b.Program) : r.Exe.Equals(b.Program.Name, StringComparison.OrdinalIgnoreCase) && r.Covers(b.Program))).ToList();
                 return latest;
             }

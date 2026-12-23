@@ -636,7 +636,7 @@ namespace ProcessLight.Tests
             Equal("5 4, 5 5", string.Join(", ", b.Power.Plans.Values.Select(v => v[0] + " " + v[1])));
             Equal(false, b.Keys.Enabled); Equal(false, b.Short.WantsHotkeys); Equal(false, b.Startup.Registered);
             Equal("Autre (ProcessLight).lnk", string.Join(", ", Directory.GetFiles(Desktop(b.Watch)).Select(Path.GetFileName))); True(File.Exists(other), "raccourci d'un autre programme");
-            Equal(RuleStore.LaunchScript(null, 0), File.ReadAllText(b.Store.LaunchFile("jeusteamremise.exe"))); // gardé, sans restriction
+            Equal(0, Directory.GetFiles(b.Store.LaunchDirectory).Length); // Steam n'appelle plus rien : aucun fichier de lancement ne reste
             Equal("Règles et cœurs : Fait, Steam : Fait, Threads courts : Fait, Raccourcis du Bureau : Fait, Démarrage avec Windows : Fait", b.Words);
             Equal("3 règles supprimées. Cœurs d'origine rendus à Appli et Lanceurremise.", b.Step("Règles et cœurs").Text);
             Equal("Désactivé.", b.Step("Démarrage avec Windows").Text);
@@ -768,6 +768,176 @@ namespace ProcessLight.Tests
             File.WriteAllText(account, Config); Equal(false, b.Pass());
             File.Delete(shortcuts); Equal(true, b.Pass());
             b.Keys.Dispose();
+        }
+
+        // ---- Règle supprimée : rien ne doit rester ----
+
+        private static string Launching(RuleStore s) { return string.Join(" ", Directory.GetFiles(s.LaunchDirectory).Select(Path.GetFileName).OrderBy(f => f, StringComparer.Ordinal)); }
+        /// <summary>Ce que laissent des parties : traces, notes, et une écriture coupée par un arrêt brutal.</summary>
+        private static void Played(RuleStore s, string exe, params string[] kinds) { foreach (string kind in kinds) File.WriteAllText(Path.ChangeExtension(s.LaunchFile(exe), kind), "3"); }
+
+        private static void Test_regle_supprimee_aucun_fichier_ne_reste()
+        {
+            Topology t = Topology.Detect();
+            LauncherFamily family = FreeFamily();
+            var b = new Bench("menage", Config);
+            string desktop = Desktop(b.Watch), data = b.Store.DataDirectory, launcher = Empty("menage launcher", family.Exes[0].TrimEnd('*') + ".exe");
+            b.Store.Desktop = desktop;
+            Process app = Fake("applimenage.exe", "--dormir 60"), closed = Fake("autremenage.exe", "--dormir 60");
+            b.Store.Save(new Rule { Exe = "applimenage.exe", Title = "Applimenage", MaskValue = 3 });
+            b.Store.Save(new Rule { Exe = "autremenage.exe", Title = "Autremenage", MaskValue = 3 });
+            b.Store.Save(new Rule { Exe = "steammenage.exe", Title = "Steammenage", Protected = true, MaskValue = t.WithoutCore0, AppId = 730, CoreLock = true });
+            b.Store.Save(new Rule { Exe = "jeumenage.exe", Title = "Jeumenage", Protected = true, MaskValue = t.WithoutCore0, Launcher = family.Id });
+            b.Engine.Files.Note(family.Id, launcher);
+            b.Pass(); True(LaunchOptions.IsOurs(b.Options(730)), "Steam réglé");
+            Played(b.Store, "steammenage.exe", ".lance", ".refus", ".cmd.tmp"); Played(b.Store, "jeumenage.exe", ".herite", ".lance");
+            string ours = Shortcut.Create(desktop, "Jeumenage", b.Store.LaunchFile("jeumenage.exe"), launcher), renamed = Path.Combine(desktop, "renommé.lnk"), other = Shortcut.Create(desktop, "Autre", launcher, launcher);
+            File.Copy(ours, renamed);
+            b.Seconds = 6; b.Pass(); b.Seconds = 12; b.Pass(); // « Refusé » est annoncé, donc noté
+            foreach (string file in new[] { "launchers.json", "coeurs-origine.json", "alertes.txt" }) True(File.Exists(Path.Combine(data, file)), "au départ : " + file);
+
+            // Une règle après l'autre : seuls ses fichiers à elle s'en vont.
+            List<Returned> back;
+            b.Engine.Delete(new[] { "jeumenage.exe" }, out back); b.Pass();
+            Equal("ProcessLight.Verrou.exe steammenage.cmd steammenage.lance steammenage.refus", Launching(b.Store));
+            Equal(false, File.Exists(Path.Combine(data, "launchers.json"))); Equal(other, Directory.GetFiles(desktop).Single());
+
+            b.Engine.Delete(new[] { "steammenage.exe" }, out back); b.Pass();
+            Equal("", Launching(b.Store)); Equal(Config, File.ReadAllText(Account(b.Root, 0))); Equal(false, File.Exists(Path.Combine(data, "alertes.txt")));
+
+            closed.Kill(); closed.WaitForExit(2000);
+            b.Engine.Delete(new[] { "autremenage.exe" }, out back);
+            string notes = File.ReadAllText(Path.Combine(data, "coeurs-origine.json"));
+            True(notes.Contains("applimenage.exe") && !notes.Contains("autremenage.exe"), "fermée avant la suppression : " + notes);
+            b.Engine.Delete(new[] { "applimenage.exe" }, out back); b.Pass();
+            Equal(t.All, Mask(app));
+
+            // Il ne reste que la liste des règles, vide, et la sauvegarde des fichiers de Steam.
+            Equal("regles.json", string.Join(" ", Directory.GetFiles(data).Select(Path.GetFileName))); Equal("[]", File.ReadAllText(Path.Combine(data, "regles.json")));
+            Equal("lancement sauvegarde-steam", string.Join(" ", Directory.GetDirectories(data).Select(Path.GetFileName).OrderBy(d => d)));
+            b.Keys.Dispose();
+        }
+
+        private static void Test_regle_supprimee_Steam_ouvert_le_jeu_demarre_puis_tout_s_efface()
+        {
+            Topology t = Topology.Detect();
+            var b = new Bench("menage-attente", Config);
+            string game = Copy("jeumenageattente.exe"), command = "\"" + game + "\" --dormir 60";
+            b.Store.Save(new Rule { Exe = "jeumenageattente.exe", Title = "Jeu", Protected = true, MaskValue = 3, AppId = 730 });
+            b.Pass(); b.SteamOpen = true;
+            LaunchLikeSteam(b.Store, "jeumenageattente.exe", command); WaitFor("jeumenageattente", 1); KillAll("jeumenageattente");
+            b.Store.Delete("jeumenageattente.exe");
+            Equal("jeumenageattente.cmd", Launching(b.Store)); // la trace part tout de suite
+            for (int i = 0; i < 2; i++) // même relancé
+            {
+                b.Pass(); Equal("jeumenageattente.cmd", Launching(b.Store));
+                LaunchLikeSteam(b.Store, "jeumenageattente.exe", command); Equal(t.All, Mask(WaitFor("jeumenageattente", 1))); KillAll("jeumenageattente");
+                b.Reopen();
+            }
+            b.SteamOpen = false; b.Pass();
+            Equal("", Launching(b.Store)); Equal(Config, File.ReadAllText(Account(b.Root, 0)));
+
+            // Steam ouvert depuis le début : sa ligne n'a jamais été écrite, mais elle a pu être collée à la main et n'être encore que dans sa mémoire.
+            b.SteamOpen = true;
+            b.Store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 }); b.Store.Delete("cs2.exe"); b.Pass();
+            Equal("cs2.cmd", Launching(b.Store));
+            // Un jeu d'un autre launcher n'a rien à attendre de Steam. S'il a été réglé par Steam juste avant, si.
+            b.Store.Save(LauncherRule("jeuailleurs.exe", "Ailleurs", 3, "launcherailleurs.exe", false)); b.Store.Delete("jeuailleurs.exe"); b.Pass();
+            Equal("cs2.cmd", Launching(b.Store));
+            b.Store.Save(new Rule { Exe = "jeuchange.exe", Title = "Change", Protected = true, MaskValue = 3, AppId = 440 }); b.Store.Save(LauncherRule("jeuchange.exe", "Change", 3, "launcherailleurs.exe", false)); b.Store.Delete("jeuchange.exe"); b.Pass();
+            Equal("cs2.cmd jeuchange.cmd", Launching(b.Store));
+            b.SteamOpen = false; b.Pass(); Equal("", Launching(b.Store));
+
+            // Devenu une simple appli : même ménage, la règle reste.
+            b.Store.Save(new Rule { Exe = "devenu.exe", Title = "Devenu", Protected = true, MaskValue = 3, AppId = 730 }); b.Pass(); Played(b.Store, "devenu.exe", ".lance");
+            b.Store.Save(new Rule { Exe = "devenu.exe", Title = "Devenu", MaskValue = 3 }); b.Pass();
+            Equal("", Launching(b.Store)); Equal(1, b.Store.All().Count);
+            b.Keys.Dispose();
+        }
+
+        private static void Test_fichier_de_lancement_garde_tant_que_Steam_l_appelle_encore()
+        {
+            var b = new Bench("menage-appele", Config);
+            string account = Account(b.Root, 0), shortcuts = Path.Combine(Path.GetDirectoryName(account), "shortcuts.vdf");
+            Action delete = delegate { b.Store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 }); b.Store.Delete("cs2.exe"); };
+            Action<string, bool> check = delegate(string what, bool kept) { b.Pass(); True((Launching(b.Store) == "cs2.cmd") == kept, what + " : « " + Launching(b.Store) + " »"); };
+
+            delete(); File.WriteAllText(shortcuts, "\x00shortcuts\x00\x01" + "AppName\x00Émulateur\x00\x01" + "LaunchOptions\x00" + b.Store.SteamLine("cs2.exe") + "\x00\x08\x08");
+            check("jeu ajouté à la main dans Steam", true); File.Delete(shortcuts); check("ligne effacée", false);
+
+            delete(); File.WriteAllText(account, new SteamConfigText(Config).With(new Dictionary<int, string> { { 440, b.Store.LaunchFile("cs2.exe") + " %command%" } }));
+            check("ligne que ProcessLight ne sait pas retirer", true); File.WriteAllText(account, Config); check("ligne effacée", false);
+
+            delete(); File.WriteAllText(account, Config.Substring(0, Config.Length - 4)); check("fichier de Steam abîmé", true);
+            File.WriteAllText(account, Config); check("réparé", false);
+
+            delete(); Deny(account, true); check("fichier de Steam interdit", true); Deny(account, false);
+            for (int i = 0; i < 60 && Launching(b.Store) != ""; i++) { Thread.Sleep(100); b.Pass(); }
+            Equal("", Launching(b.Store));
+
+            // Disque de Steam débranché : ses lignes y sont encore. Steam désinstallé : plus personne ne l'appelle.
+            string absent = Enumerable.Range('D', 23).Select(c => (char)c + @":\").First(d => !Directory.Exists(d));
+            delete(); new SteamLink(b.Store, b.Store.DataDirectory, absent + "Steam", () => false, id => false).Sync(); Equal("cs2.cmd", Launching(b.Store));
+            new SteamLink(b.Store, b.Store.DataDirectory, Path.Combine(work, "steam-parti"), () => false, id => false).Sync(); Equal("", Launching(b.Store));
+            b.Keys.Dispose();
+        }
+
+        private static void Test_restes_d_anciennes_regles_effaces_a_l_ouverture()
+        {
+            var b = new Bench("menage-ancien", Config);
+            b.Store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 }); b.Pass();
+            Played(b.Store, "cs2.exe", ".lance");
+            // Ce que les versions d'avant laissaient.
+            File.WriteAllText(b.Store.LaunchFile("vieux jeu.exe"), RuleStore.LaunchScript(null, 0)); Played(b.Store, "vieux jeu.exe", ".lance", ".refus", ".herite");
+            File.WriteAllText(Path.Combine(b.Store.LaunchDirectory, "lisez-moi.txt"), "à l'utilisateur");
+            File.WriteAllText(Path.Combine(b.Store.DataDirectory, "coeurs-origine.json"), "[{\"Pid\":4,\"Created\":10,\"Exe\":\"partie.exe\",\"Original\":\"F\",\"Applied\":\"3\",\"Protected\":false}]");
+            b.Reopen(); b.Pass();
+            Equal("cs2.cmd cs2.lance lisez-moi.txt", Launching(b.Store)); Equal(false, File.Exists(Path.Combine(b.Store.DataDirectory, "coeurs-origine.json")));
+            True(LaunchOptions.IsOurs(b.Options(730)), "la règle qui existe n'a pas bougé");
+
+            // Un fichier que Windows refuse d'effacer se voit, puis part dès que possible.
+            string trace = Path.ChangeExtension(b.Store.LaunchFile("cs2.exe"), ".lance");
+            Func<string> troubles = () => string.Join(" / ", b.Watch.Troubles.Select(a => a.Text));
+            File.SetAttributes(trace, FileAttributes.ReadOnly);
+            b.Store.Delete("cs2.exe"); b.Pass();
+            Equal("cs2.lance lisez-moi.txt", Launching(b.Store)); True(troubles().StartsWith("ProcessLight n'arrive pas à effacer ce qu'une règle supprimée a laissé : "), troubles());
+            File.SetAttributes(trace, FileAttributes.Normal); b.Pass();
+            Equal("lisez-moi.txt", Launching(b.Store)); Equal("", troubles());
+
+            // Refaite, la règle repart de zéro : l'ancien « Constaté » ne revient pas.
+            var again = new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 };
+            b.Store.Save(again); Equal(null, b.Engine.TraceOf(again));
+            b.Keys.Dispose();
+        }
+
+        private static void Test_message_de_suppression_dit_ce_que_Steam_retient()
+        {
+            Topology t = X3D();
+            RuleStore s = Store("menage-message", t);
+            bool open = true;
+            string root = FakeSteam("steam-menage-message", Config), shortcuts = Path.Combine(root, @"userdata\100\config\shortcuts.vdf");
+            var link = new SteamLink(s, s.DataDirectory, root, () => open, id => true);
+            MainWindow ui = Ui(Watching(s, new Engine(s, t), link, t), Short("menage-message", new FakePower()));
+            Func<bool, string> delete = delegate(bool settled)
+            {
+                open = !settled;
+                s.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 }); link.Sync();
+                open = true;
+                Part<RadioButton>(ui, "TabRules").IsChecked = true; ui.Update(new List<ProgramEntry>()); ui.Select("cs2.exe");
+                Press(Part<Button>(ui, "Delete"));
+                return Part<TextBlock>(ui, "Status").Text;
+            };
+            Equal("Règle supprimée. ProcessLight nettoiera Steam dès qu'il sera fermé, puis effacera son dernier fichier.", delete(true));
+            open = false; link.Sync(); Equal("", Launching(s));
+            Equal("Règle supprimée. ProcessLight effacera son dernier fichier dès que Steam sera fermé.", delete(false));
+            File.WriteAllText(shortcuts, "\x01" + "AppName\x00Émulateur\x00\x01" + "LaunchOptions\x00" + s.SteamLine("cs2.exe") + "\x00");
+            Equal("Règle supprimée. Il reste une ligne à effacer à la main dans Steam : clic droit sur le jeu, Propriétés, Options de lancement. ProcessLight effacera ensuite son dernier fichier.", delete(false));
+            // La liste des jeux ajoutés à la main est refusée au moment du clic : la règle est supprimée quand même, et le fichier attend.
+            Deny(shortcuts, true);
+            Equal("Règle supprimée. ProcessLight effacera son dernier fichier dès que Steam sera fermé.", delete(false)); Equal(0, s.All().Count);
+            open = false; link.Sync(); Equal("cs2.cmd", Launching(s)); True(s.SweepError != null, "refus dit");
+            Deny(shortcuts, false); File.Delete(shortcuts); link.Sync(); Equal("", Launching(s)); Equal(null, s.SweepError);
+            ui.Window.Close();
         }
 
         private static void Test_valeurs_d_origine_perdues_signalees()
@@ -1182,7 +1352,7 @@ namespace ProcessLight.Tests
             Equal(t.WithoutSmt, s.LastLaunch("jeusteam.exe").Mask);
             KillAll("jeusteam");
 
-            // Règle supprimée mais ligne oubliée dans Steam : le jeu doit démarrer, sans restriction.
+            // Règle supprimée mais ligne pas encore retirée de Steam : le jeu doit démarrer, sans restriction.
             s.Delete("jeusteam.exe");
             LaunchLikeSteam(s, "jeusteam.exe", command);
             Equal(t.All, Mask(WaitFor("jeusteam", 1)));

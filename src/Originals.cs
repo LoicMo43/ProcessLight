@@ -96,12 +96,20 @@ namespace ProcessLight
 
         public void Remove(ProcInfo p) { changed |= notes.Remove(Id(p.Pid, p.CreateTime)); }
 
-        /// <summary>Oublie les programmes fermés. Le fichier s'allégera à la prochaine écriture : leurs numéros ne resserviront pas.</summary>
+        /// <summary>Une règle vient d'être supprimée : le fichier ne doit plus parler de ses programmes déjà fermés, que Keep vient d'oublier.</summary>
+        public void Rewrite()
+        {
+            changed = true;
+            Save();
+        }
+
+        /// <summary>Oublie les programmes fermés. Le fichier s'allégera à la prochaine écriture : leurs numéros ne resserviront pas. Il part avec le dernier.</summary>
         public void Keep(IEnumerable<ProcInfo> open)
         {
             if (notes.Count == 0) return;
             var alive = new HashSet<string>(open.Select(p => Id(p.Pid, p.CreateTime)));
             foreach (string gone in notes.Keys.Where(k => !alive.Contains(k)).ToList()) notes.Remove(gone);
+            changed |= notes.Count == 0;
         }
 
         /// <summary>Écrit ce qui a changé. En cas d'échec, LastError le dit et le passage suivant réessaie.</summary>
@@ -112,7 +120,8 @@ namespace ProcessLight
             {
                 if (!loaded) Load(); // refusé au démarrage : ce qu'il contient est plus ancien, donc plus juste que ce qu'on a noté depuis
                 var json = new JavaScriptSerializer();
-                if (changed) Disk.Write(file, "[" + string.Join(",\r\n", notes.Values.OrderBy(n => n.Exe, StringComparer.OrdinalIgnoreCase).Select(n => json.Serialize(n))) + "]");
+                if (changed && notes.Count == 0) File.Delete(file);
+                else if (changed) Disk.Write(file, "[" + string.Join(",\r\n", notes.Values.OrderBy(n => n.Exe, StringComparer.OrdinalIgnoreCase).Select(n => json.Serialize(n))) + "]");
                 changed = false;
             });
         }

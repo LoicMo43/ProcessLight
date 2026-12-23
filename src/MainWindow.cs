@@ -833,7 +833,16 @@ namespace ProcessLight
             if (back.Any(b => b.Result == ApplyResult.Denied)) Say("Règle supprimée, mais Windows refuse de rendre ses cœurs à " + owner + ". Ferme-le puis rouvre-le.", true);
             else if (back.Any(b => b.Unknown)) Say("Règle supprimée. Cœurs d'origine inconnus : tous les cœurs sont rendus" + (rule.Protected ? " à " + owner : "") + ".");
             else if (back.Count > 0) Say("Règle supprimée, cœurs d'origine rendus" + (rule.Protected ? " à " + owner : "") + ".");
-            else Say(link.HasWork ? "Règle supprimée. ProcessLight nettoiera Steam dès qu'il sera fermé." : "Règle supprimée.");
+            else Say("Règle supprimée." + Rest(rule));
+        }
+
+        /// <summary>Pourquoi le fichier de lancement de cette règle supprimée est encore là, s'il l'est.</summary>
+        private string Rest(Rule rule)
+        {
+            string file = store.LaunchFile(rule.Exe);
+            if (!File.Exists(file)) return "";
+            if (link.CalledByHand(file)) return " Il reste une ligne à effacer à la main dans Steam : clic droit sur le jeu, Propriétés, Options de lancement. ProcessLight effacera ensuite son dernier fichier.";
+            return link.HasWork ? " ProcessLight nettoiera Steam dès qu'il sera fermé, puis effacera son dernier fichier." : link.SteamOpen ? " ProcessLight effacera son dernier fichier dès que Steam sera fermé." : "";
         }
 
         /// <returns>Le fichier choisi, ou null si l'utilisateur a renoncé.</returns>
