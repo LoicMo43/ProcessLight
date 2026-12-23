@@ -578,6 +578,15 @@
                   </StackPanel>
                   <TextBlock x:Name="LauncherNote" Style="{StaticResource Note}" Margin="0,12,0,0"/>
                 </StackPanel>
+
+                <Border x:Name="LockPane" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,14,0,0">
+                  <StackPanel>
+                    <CheckBox x:Name="CoreLock" Style="{StaticResource Switch}" AutomationProperties.Name="Verrouiller ces cœurs">
+                      <TextBlock Text="Verrouiller ces cœurs" Foreground="{StaticResource Text}"/>
+                    </CheckBox>
+                    <TextBlock Style="{StaticResource Note}" Margin="0,4,0,0" Text="Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse jusqu'à sa fermeture, ainsi qu'à ce qu'il ouvre. Pas essayé avec FACEIT, EasyAntiCheat ni BattlEye."/>
+                  </StackPanel>
+                </Border>
               </StackPanel>
             </Border>
           </StackPanel>

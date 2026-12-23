@@ -141,12 +141,13 @@ namespace ProcessLight
             bool suspended = store.Outdated(rule);
             if (suspended) warnings.Add("Suspendue tant que tu ne choisis pas ses cœurs : faite pour " + rule.Threads + " threads, il y en a " + here);
             else rule.MaskValue = topology.Clamp(rule.MaskValue);
+            rule.CoreLock = rule.Locks && (suspended || rule.MaskValue != topology.All); // gardé seulement là où il a un effet
 
             // Ne jamais faire ouvrir un jeu protégé par surprise.
             bool unprotects = !rule.Protected && ((current != null && current.Protected) || seenAsGame(rule.Exe));
             if (unprotects) warnings.Add("Jeu protégé sur ce PC, mais simple appli dans ce fichier : ProcessLight l'ouvrirait");
 
-            bool identical = current != null && store.Outdated(current) == suspended && current.MaskValue == rule.MaskValue && current.Protected == rule.Protected
+            bool identical = current != null && store.Outdated(current) == suspended && current.MaskValue == rule.MaskValue && current.Protected == rule.Protected && current.Locks == rule.Locks
                 && (current.AppId == rule.AppId || !rule.UsesSteam) && Same(current.Launcher, rule.Launcher) && Same(current.LauncherPath, rule.LauncherPath) && Same(current.File, rule.File);
             string now = Summary(rule, store, topology), replaced = current == null ? null : Summary(current, store, topology);
             facts.Insert(0, identical ? "Déjà enregistrée" : current == null ? "Nouvelle" : "Remplace : " + (replaced == now ? "mêmes cœurs, autre chemin du launcher ou autre numéro Steam" : replaced));
@@ -184,7 +185,7 @@ namespace ProcessLight
             string cores = Topology.List(rule.MaskValue);
             if (store.Outdated(rule)) cores = "Threads " + cores + " sur " + rule.Threads;
             else cores = topology.Describe(rule.MaskValue) + (topology.Clamp(rule.MaskValue) == topology.All ? "" : " (" + cores + ")");
-            return cores + (rule.Protected ? ", jeu lancé par " + (rule.LauncherName ?? "Steam") : ", appli");
+            return cores + (rule.Locks ? ", avec verrou" : "") + (rule.Protected ? ", jeu lancé par " + (rule.LauncherName ?? "Steam") : ", appli");
         }
 
         private static bool Same(string a, string b) { return string.Equals(a ?? "", b ?? "", StringComparison.OrdinalIgnoreCase); }

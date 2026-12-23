@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -26,6 +27,8 @@ namespace ProcessLight
         public int Threads { get; set; }
         /// <summary>Date du dernier choix : départage deux jeux qui partagent un launcher.</summary>
         public long Updated { get; set; }
+        /// <summary>L'utilisateur veut que Windows empêche ce jeu de reprendre les cœurs décochés. À lire par Locks.</summary>
+        public bool CoreLock { get; set; }
 
         /// <summary>Ce que ProcessLight doit régler pour que le jeu hérite de ses cœurs ; null si rien (appli, Steam, Riot).</summary>
         [ScriptIgnore]
@@ -88,6 +91,10 @@ namespace ProcessLight
         [ScriptIgnore]
         public bool UsesSteam { get { return Protected && string.IsNullOrEmpty(Launcher) && string.IsNullOrEmpty(LauncherPath); } }
 
+        /// <summary>Le verrou des cœurs passe par le fichier de lancement de Steam : ailleurs, il n'a pas d'effet.</summary>
+        [ScriptIgnore]
+        public bool Locks { get { return CoreLock && UsesSteam; } }
+
         [ScriptIgnore]
         public ulong MaskValue { get { return Topology.FromHex(Mask); } set { Mask = Topology.Hex(value); } }
     }
@@ -100,6 +107,10 @@ namespace ProcessLight
         public bool Refused;
         /// <summary>Cœurs donnés au lancement ; 0 si inconnu (ancienne version).</summary>
         public ulong Mask;
+        /// <summary>Le jeu est né dans le groupe limité à ces cœurs (src\verrou).</summary>
+        public bool Locked;
+        /// <summary>Verrou demandé mais pas obtenu : le numéro rendu par le programme verrou ou par l'invite de commandes. Sinon null.</summary>
+        public int? LockRefusal;
         /// <summary>Pourquoi le fichier n'a pas pu être lu, ou null.</summary>
         public string Unreadable;
         /// <summary>Programme qui a démarré le jeu à la place de ce lancement (StarterOf), ou null si rien de tel n'a été vu.</summary>
@@ -128,7 +139,15 @@ namespace ProcessLight
         internal static LaunchTrace Read(string path)
         {
             var trace = new LaunchTrace { When = File.GetLastWriteTime(path) };
-            try { trace.Mask = Topology.FromHex(Disk.Read(path)); }
+            try
+            {
+                // « FFC », « FFC verrou » ou « FFC echec 1 » : voir RuleStore.LaunchScript.
+                string[] words = Disk.Read(path).Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                trace.Mask = Topology.FromHex(words.FirstOrDefault());
+                trace.Locked = words.Length > 1 && words[1] == RuleStore.LockTaken;
+                int code;
+                if (words.Length > 1 && words[1] == RuleStore.LockMissed) trace.LockRefusal = int.TryParse(words.Last(), out code) ? code : 0;
+            }
             catch (Exception e)
             {
                 if (!Disk.Refused(e)) throw;
@@ -144,6 +163,11 @@ namespace ProcessLight
     /// </summary>
     public sealed class RuleStore
     {
+        /// <summary>Le programme de src\verrou, que build.ps1 range dans ProcessLight.exe.</summary>
+        public const string LockName = "ProcessLight.Verrou.exe";
+        internal const string LockTaken = "verrou", LockMissed = "echec";
+        private static readonly byte[] LockProgram = ReadLockProgram();
+
         private readonly object gate = new object();
         private readonly Topology topology;
         private readonly string file;
@@ -213,6 +237,7 @@ namespace ProcessLight
                     foreach (string exe in touched) TryWriteLaunchFile(exe);
                     throw;
                 }
+                finally { DropUnusedLock(); }
             }
         }
 
@@ -221,7 +246,7 @@ namespace ProcessLight
             Rule old;
             rules.TryGetValue(rule.Exe, out old);
             // Règle suspendue : Steam appellera quand même ce fichier, le jeu doit démarrer.
-            if (rule.Protected) WriteLaunchFile(rule.Exe, Outdated(rule) ? (ulong?)null : rule.MaskValue);
+            if (rule.Protected) WriteLaunchFile(rule.Exe, Outdated(rule) ? (ulong?)null : rule.MaskValue, rule.Locks);
             else if (old != null && old.Protected) WriteLaunchFile(rule.Exe, null);
             if (old == null || old.LauncherKey != rule.LauncherKey) File.Delete(HeritageFile(rule.Exe)); // noté pour un autre launcher
             rule.Updated = Math.Max(DateTime.UtcNow.Ticks, rules.Values.Select(r => r.Updated + 1).DefaultIfEmpty(0).Max());
@@ -286,29 +311,54 @@ namespace ProcessLight
             }
         }
 
-        public static string LaunchScript(ulong? mask, int threads)
+        /// <param name="locked">Avec le verrou des cœurs. Sans lui, le fichier est le même qu'avant son arrivée.</param>
+        public static string LaunchScript(ulong? mask, int threads, bool locked = false)
         {
             const string free = "start \"\" /b %*\r\n";
             if (!mask.HasValue) return "@echo off\r\n" + free;
             string hex = Topology.Hex(mask.Value);
             // « start » ne signale pas des cœurs inexistants : on compare d'abord le nombre de threads.
             // En cas de refus, le jeu démarre quand même, sans restriction, et la trace le dit.
-            return "@echo off\r\n"
-                 + "if not \"%NUMBER_OF_PROCESSORS%\"==\"" + threads + "\" goto refus\r\n"
-                 + "start \"\" /b /affinity " + hex + " %* || goto refus\r\n"
-                 + ">\"%~dpn0.lance\" echo " + hex + "\r\n"
-                 + "exit /b 0\r\n"
+            string check = "@echo off\r\nif not \"%NUMBER_OF_PROCESSORS%\"==\"" + threads + "\" goto refus\r\n";
+            string launch = "start \"\" /b /affinity " + hex + " %* || goto refus\r\n", note = ">\"%~dpn0.lance\" echo " + hex, end = "exit /b 0\r\n";
+            return check + (!locked ? launch + note + "\r\n" + end
+                 // Un verrou abîmé ferait attendre le jeu derrière un message de Windows : sa taille est contrôlée avant de l'appeler.
+                 : "for %%f in (\"%~dp0" + LockName + "\") do if not \"%%~zf\"==\"" + LockProgram.Length + "\" goto simple\r\n"
+                 // Appelé sans « start », qui cacherait son résultat. Zéro : le jeu est démarré. Sinon il ne l'est pas, et il part comme sans verrou.
+                 // Tout sur une ligne : l'invite de commandes relit son fichier entre deux lignes, et il a pu être réécrit entre-temps.
+                 + "\"%~dp0" + LockName + "\" " + hex + " %* && (" + note + " " + LockTaken + "&exit /b 0)\r\n"
+                 + ":simple\r\n"
+                 + note + " " + LockMissed + " %errorlevel%\r\n" // avant « start », qui changerait ce numéro
+                 + launch
+                 + end)
                  + ":refus\r\n"
                  + ">\"%~dpn0.refus\" echo " + hex + "\r\n"
                  + free;
         }
 
-        private void WriteLaunchFile(string exe, ulong? mask)
+        private static byte[] ReadLockProgram()
         {
-            string script = LaunchScript(mask.HasValue ? (ulong?)topology.Clamp(mask.Value) : null, ThreadsNow);
+            using (Stream program = Assembly.GetExecutingAssembly().GetManifestResourceStream(LockName))
+            using (var copy = new MemoryStream()) { program.CopyTo(copy); return copy.ToArray(); }
+        }
+
+        private void WriteLaunchFile(string exe, ulong? mask, bool locked = false)
+        {
+            // À côté des fichiers de lancement : ProcessLight.exe peut être déplacé ou remplacé, Steam appellera toujours ceux-ci.
+            string program = Path.Combine(launchDir, LockName);
+            if (locked && mask.HasValue && !(File.Exists(program) && Disk.ReadBytes(program).SequenceEqual(LockProgram))) Disk.Write(program, LockProgram);
+            string script = LaunchScript(mask.HasValue ? (ulong?)topology.Clamp(mask.Value) : null, ThreadsNow, locked);
             string path = LaunchFile(exe);
             if (!File.Exists(path) || Disk.Read(path, Encoding.ASCII) != script) Disk.Write(path, script, Encoding.ASCII);
             launchErrors.Remove(exe);
+        }
+
+        /// <summary>Le programme du verrou ne reste sur le disque que si une règle s'en sert. Une règle suspendue compte : son fichier de lancement l'appelle encore.</summary>
+        private void DropUnusedLock()
+        {
+            if (rules.Values.Any(r => r.Locks)) return;
+            try { File.Delete(Path.Combine(launchDir, LockName)); }
+            catch (Exception e) { if (!Disk.Refused(e)) throw; } // en train de lancer un jeu : il partira à la prochaine modification
         }
 
         /// <summary>Met ce fichier en accord avec les règles sans arrêter l'appelant : un refus est retenu dans LaunchErrors.</summary>
@@ -318,7 +368,7 @@ namespace ProcessLight
             bool game = rules.TryGetValue(exe, out rule) && rule.Protected;
             // Une appli n'a pas ce fichier. Règle périmée : l'ancien fichier la refusera de lui-même au lancement.
             if (game ? Outdated(rule) : !File.Exists(LaunchFile(exe))) { launchErrors.Remove(exe); return; }
-            try { WriteLaunchFile(exe, game ? (ulong?)rule.MaskValue : null); }
+            try { WriteLaunchFile(exe, game ? (ulong?)rule.MaskValue : null, game && rule.Locks); }
             catch (Exception e)
             {
                 if (!Disk.Refused(e)) throw;

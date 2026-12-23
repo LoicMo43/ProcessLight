@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 
 namespace ProcessLight
@@ -101,7 +102,21 @@ namespace ProcessLight
             if (last.Mask == 0) return Wait("Inconnu", launched + " par une ancienne version", start);
             if (last.Mask != wanted) return changedSince ? Wait(Topology.List(last.Mask), how, "Tu as changé les cœurs depuis. " + start)
                 : Problem("Différent", Topology.List(last.Mask), how, start);
-            return SameAtLaunch(Topology.List(wanted), how, ready ? null : start);
+            if (rule.Locks && !last.Locked && !changedSince) return Problem("Sans verrou", Topology.List(wanted), launched + " sans le verrou" + NotReread, WithoutLock(last.LockRefusal, start));
+            if (rule.Locks != last.Locked) return Wait(Topology.List(wanted), launched + (last.Locked ? " avec" : " sans") + " le verrou" + NotReread, "Tu as changé la règle depuis. " + start);
+            return SameAtLaunch(Topology.List(wanted), last.Locked ? launched + " avec le verrou" + NotReread : how, ready ? null : start);
+        }
+
+        /// <summary>Le jeu est parti avec les bons cœurs, mais rien ne l'empêche d'en reprendre d'autres.</summary>
+        private static string WithoutLock(int? refusal, string start)
+        {
+            const string effect = "Le jeu a démarré avec ces cœurs, mais il peut en reprendre d'autres. ";
+            const int fromLock = 100000; // src\verrou l'ajoute aux numéros d'erreur de Windows
+            if (!refusal.HasValue) return effect + start;
+            // Tout autre numéro : l'invite de commandes n'a pas pu l'ouvrir, ou sa taille n'est pas la bonne.
+            if (refusal < fromLock) return effect + "Le programme du verrou est absent, abîmé ou bloqué, peut-être par un antivirus. Quitte ProcessLight et rouvre-le pour le remettre, puis relance le jeu.";
+            string reason = refusal == fromLock ? "il l'accepte, mais ne l'applique pas" : new Win32Exception(refusal.Value - fromLock).Message.TrimEnd('.');
+            return effect + "Windows a refusé le verrou : " + reason + ". " + start;
         }
 
         /// <summary>Le launcher est relu, pas le jeu : le constat est ce que le jeu a reçu de lui, noté quand on l'a vu démarrer.</summary>

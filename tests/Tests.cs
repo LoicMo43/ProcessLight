@@ -34,8 +34,10 @@ namespace ProcessLight.Tests
             self = Assembly.GetExecutingAssembly().Location;
             // Rôles des faux programmes.
             if (args.Length >= 2 && args[0] == "--dormir") { Thread.Sleep(int.Parse(args[1]) * 1000); return 0; }
+            if (args.Length >= 4 && args[0] == "--lancer-avec") { Spawn(args[1], args[2]); Thread.Sleep(int.Parse(args[3]) * 1000); return 0; }
             if (args.Length >= 3 && args[0] == "--lancer") { Spawn(args[1], "--dormir " + args[2]); Thread.Sleep(int.Parse(args[2]) * 1000); return 0; }
             if (args.Length >= 3 && args[0] == "--bruler") { Burn(int.Parse(args[1]), args[2]); return 0; }
+            if (args.Length >= 3 && args[0] == "--rebelle") { Escape(int.Parse(args[1]), args[2]); return 0; }
             if (args.Length >= 4 && args[0] == "--lancer-quand")
             {
                 // Faux launcher : démarre le jeu chaque fois que le fichier signal suivant apparaît.
@@ -1246,6 +1248,313 @@ namespace ProcessLight.Tests
             Equal(Verdict.Problem, proof.Verdict);
             Equal("Différent", proof.Word);
             Equal(Topology.List(t.All), proof.Seen);
+        }
+
+        // ---- Verrou des cœurs ----
+
+        [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentThread();
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern UIntPtr SetThreadAffinityMask(IntPtr thread, UIntPtr mask);
+
+        /// <summary>Imite CS2 : rouvre tous les cœurs, colle un thread au premier, puis note où il a vraiment tourné et ce qu'il a reçu.</summary>
+        private static void Escape(int seconds, string report)
+        {
+            Process me = Process.GetCurrentProcess();
+            ulong born = Mask(me);
+            me.ProcessorAffinity = new IntPtr((long)Topology.Detect().All);
+            ulong now = Mask(me), used = 0;
+            Thread.BeginThreadAffinity();
+            bool stuck = SetThreadAffinityMask(GetCurrentThread(), new UIntPtr(1)) != UIntPtr.Zero;
+            for (Stopwatch time = Stopwatch.StartNew(); time.ElapsedMilliseconds < 700; Thread.SpinWait(500)) used |= 1UL << GetCurrentProcessorNumber();
+            File.AppendAllText(report, string.Join("|", Topology.Hex(born), Topology.Hex(now), stuck, Topology.Hex(used), Environment.CurrentDirectory, Environment.GetEnvironmentVariable("SteamAppId"), Environment.CommandLine) + "\r\n");
+            Thread.Sleep(seconds * 1000);
+        }
+
+        /// <summary>Ce que les faux jeux ont noté, un par démarrage. Attend le premier, puis laisse à un second démarrage le temps de se voir.</summary>
+        private static List<string[]> Escapes(string report)
+        {
+            for (int i = 0; i < 160 && !File.Exists(report); i++) Thread.Sleep(50);
+            Thread.Sleep(1200);
+            List<string[]> lines = File.ReadAllLines(report).Select(l => l.Split('|')).ToList();
+            File.Delete(report);
+            return lines;
+        }
+
+        private static Rule LockRule(string exe, Topology t, bool locked = true) { return new Rule { Exe = exe, Title = "Jeu", Protected = true, MaskValue = t.WithoutCore0, CoreLock = locked, AppId = 730 }; }
+
+        private static void Test_verrou_le_jeu_ne_peut_plus_reprendre_le_coeur_0()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s = Store("verrou");
+            string game = Copy("jeurebelle.exe"), report = Path.Combine(work, "rebelle.txt"), command = "\"" + game + "\" --rebelle 20 \"" + report + "\" -novid +exec \"a b\" ";
+            string wanted = Topology.Hex(t.WithoutCore0), all = Topology.Hex(t.All);
+
+            // Sans verrou, il reprend tout : c'est ce que fait CS2, et la trace ne le voit pas.
+            s.Save(LockRule("jeurebelle.exe", t, false));
+            LaunchLikeSteam(s, "jeurebelle.exe", command);
+            string[] seen = Escapes(report).Single();
+            Equal(wanted, seen[0]); Equal(all, seen[1]); Equal("True", seen[2]); True((Topology.FromHex(seen[3]) & t.Cores[0]) != 0, "sans verrou, il tourne sur le cœur 0");
+            Equal(false, s.LastLaunch("jeurebelle.exe").Locked); Equal(null, s.LastLaunch("jeurebelle.exe").LockRefusal);
+            Equal(false, File.Exists(Path.Combine(s.LaunchDirectory, RuleStore.LockName))); // rien de plus sur le disque tant que l'option ne sert pas
+            string[] before = seen;
+            KillAll("jeurebelle");
+
+            s.Save(LockRule("jeurebelle.exe", t));
+            LaunchLikeSteam(s, "jeurebelle.exe", command);
+            seen = Escapes(report).Single();
+            Equal(wanted, seen[0]); Equal(wanted, seen[1]); Equal("False", seen[2]); Equal(0UL, Topology.FromHex(seen[3]) & t.Cores[0]);
+            Equal(before[4], seen[4]); Equal(before[5], seen[5]); Equal(before[6].Replace("  ", " ").Trim(), seen[6].Replace("  ", " ").Trim()); // même dossier, même environnement, mêmes options
+            Equal(true, s.LastLaunch("jeurebelle.exe").Locked); Equal(t.WithoutCore0, s.LastLaunch("jeurebelle.exe").Mask);
+            Equal("Identique au lancement", Check(s, t, new ProgramEntry { Exe = "jeurebelle.exe", Title = "Jeu" }).Word);
+            KillAll("jeurebelle");
+
+            // Un lanceur d'anticheat entre les deux : le jeu qu'il démarre est verrouillé aussi.
+            LaunchLikeSteam(s, "jeurebelle.exe", "\"" + Copy("faux_lanceur_verrou.exe") + "\" --lancer-avec \"" + game + "\" \"--rebelle 20 \\\"" + report + "\\\"\" 20");
+            seen = Escapes(report).Single();
+            Equal(wanted, seen[1]); Equal(0UL, Topology.FromHex(seen[3]) & t.Cores[0]);
+            KillAll("jeurebelle"); KillAll("faux_lanceur_verrou");
+
+            // Option retirée : le lancement suivant redevient celui d'avant.
+            s.Save(LockRule("jeurebelle.exe", t, false));
+            LaunchLikeSteam(s, "jeurebelle.exe", command);
+            Equal(all, Escapes(report).Single()[1]);
+            KillAll("jeurebelle");
+        }
+
+        private static void Test_verrou_eteint_le_fichier_de_lancement_ne_change_pas()
+        {
+            // Celui de la 1.3.2, recopié tel quel.
+            const string former = "@echo off\r\nif not \"%NUMBER_OF_PROCESSORS%\"==\"12\" goto refus\r\nstart \"\" /b /affinity FFC %* || goto refus\r\n>\"%~dpn0.lance\" echo FFC\r\nexit /b 0\r\n:refus\r\n>\"%~dpn0.refus\" echo FFC\r\nstart \"\" /b %*\r\n";
+            Topology t = Laptop();
+            RuleStore s = Store("verrou-eteint", t);
+            s.Save(LockRule("jeu.exe", t, false));
+            Equal(former, File.ReadAllText(s.LaunchFile("jeu.exe")));
+            s.Save(LockRule("jeu.exe", t));
+            True(File.ReadAllText(s.LaunchFile("jeu.exe")).Contains(RuleStore.LockName), "verrou demandé");
+            s.Save(LockRule("jeu.exe", t, false));
+            Equal(former, File.ReadAllText(s.LaunchFile("jeu.exe")));
+
+            // Ailleurs que dans Steam, l'option n'a pas d'effet : le launcher ouvert par le raccourci ne doit pas être enfermé.
+            Rule bsg = LockRule("jeubsg.exe", t); bsg.Launcher = "bsg";
+            s.Save(bsg);
+            Equal(former, File.ReadAllText(s.LaunchFile("jeubsg.exe")));
+            Equal("@echo off\r\nstart \"\" /b %*\r\n", RuleStore.LaunchScript(null, 12, true)); // règle suspendue
+        }
+
+        private static void Test_verrou_en_echec_le_jeu_demarre_une_seule_fois_et_ca_se_voit()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s = Store("verrou-echec");
+            string game = Copy("jeusansverrou.exe"), report = Path.Combine(work, "sansverrou.txt"), command = "\"" + game + "\" --rebelle 20 \"" + report + "\"";
+            string program = Path.Combine(s.LaunchDirectory, RuleStore.LockName), wanted = Topology.Hex(t.WithoutCore0), blocked = "Le programme du verrou est absent, abîmé ou bloqué";
+            var closed = new ProgramEntry { Exe = "jeusansverrou.exe", Title = "Jeu" };
+            s.Save(LockRule("jeusansverrou.exe", t));
+            byte[] good = File.ReadAllBytes(program);
+
+            Action<string, string> check = delegate(string what, string reason)
+            {
+                LaunchLikeSteam(s, "jeusansverrou.exe", command);
+                List<string[]> starts = Escapes(report);
+                True(starts.Count == 1, what + " : " + starts.Count + " démarrages");
+                Equal(wanted, starts[0][0]); // il a au moins les cœurs de sa règle
+                LaunchTrace trace = s.LastLaunch("jeusansverrou.exe");
+                True(!trace.Locked && !trace.Refused && trace.LockRefusal.HasValue && trace.Mask == t.WithoutCore0, what + " : trace");
+                Proof proof = Check(s, t, closed);
+                Equal(Verdict.Problem, proof.Verdict); Equal("Sans verrou", proof.Word); Equal(Topology.List(t.WithoutCore0), proof.Seen);
+                True(proof.How.Contains("sans le verrou") && proof.Next.Contains(reason), what + " : " + proof.Sentence);
+                KillAll("jeusansverrou");
+            };
+            File.Delete(program); check("absent", blocked);
+            File.WriteAllBytes(program, new byte[0]); check("vide", blocked); // sans contrôle, Windows bloquerait le lancement derrière un message
+            File.WriteAllBytes(program, good); DenyRun(program, true); try { check("interdit", blocked); } finally { DenyRun(program, false); }
+            // Windows refuse le verrou lui-même : ces cœurs n'existent pas ici. Même taille de fichier, vrai programme, vrai refus.
+            string script = File.ReadAllText(s.LaunchFile("jeusansverrou.exe"));
+            File.WriteAllText(s.LaunchFile("jeusansverrou.exe"), script.Replace(RuleStore.LockName + "\" " + wanted, RuleStore.LockName + "\" 0"));
+            check("refusé", "Windows a refusé le verrou : " + new System.ComponentModel.Win32Exception(87).Message.TrimEnd('.'));
+
+            // ProcessLight rouvert : le programme abîmé et le fichier de lancement sont remis en place.
+            File.WriteAllBytes(program, new byte[7]);
+            s = Store("verrou-echec");
+            True(File.ReadAllBytes(program).SequenceEqual(good) && File.ReadAllText(s.LaunchFile("jeusansverrou.exe")) == script, "remis en place");
+            LaunchLikeSteam(s, "jeusansverrou.exe", command);
+            Equal(wanted, Escapes(report).Single()[1]); Equal(Verdict.Same, Check(s, t, closed).Verdict);
+            KillAll("jeusansverrou");
+
+            // Règle périmée, puis supprimée : le jeu démarre avec tous ses cœurs.
+            File.WriteAllText(s.LaunchFile("jeusansverrou.exe"), RuleStore.LaunchScript(1, 99, true));
+            LaunchLikeSteam(s, "jeusansverrou.exe", command);
+            Equal(Topology.Hex(t.All), Escapes(report).Single()[0]); Equal(true, s.LastLaunch("jeusansverrou.exe").Refused);
+            KillAll("jeusansverrou");
+            s.Delete("jeusansverrou.exe");
+            LaunchLikeSteam(s, "jeusansverrou.exe", command);
+            Equal(Topology.Hex(t.All), Escapes(report).Single()[0]);
+            KillAll("jeusansverrou");
+        }
+
+        /// <summary>Comme un antivirus qui interdit d'exécuter ce fichier.</summary>
+        private static void DenyRun(string path, bool deny)
+        {
+            FileSecurity security = File.GetAccessControl(path);
+            var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User, FileSystemRights.ExecuteFile, AccessControlType.Deny);
+            if (deny) security.AddAccessRule(rule); else security.RemoveAccessRule(rule);
+            File.SetAccessControl(path, security);
+        }
+
+        private static void Test_verrou_constat()
+        {
+            Topology t = X3D();
+            RuleStore s = Store("constat-verrou", t);
+            var game = new ProgramEntry { Exe = "jeu.exe", Title = "Jeu" };
+            string done = Path.ChangeExtension(s.LaunchFile("jeu.exe"), ".lance");
+            Action<string, int> trace = delegate(string text, int seconds) { File.WriteAllText(done, text + "\r\n"); File.SetLastWriteTime(done, DateTime.Now.AddSeconds(seconds)); };
+
+            // Activé après la dernière partie : les cœurs étaient bons, le jeu est à relancer. Rien de rouge, rien de vert.
+            s.Save(LockRule("jeu.exe", t));
+            trace("FFFC", -60);
+            Proof proof = Check(s, t, game);
+            Equal(Verdict.Waiting, proof.Verdict); True(proof.How.Contains("sans le verrou") && proof.Next.StartsWith("Tu as changé la règle depuis."), proof.Sentence);
+            trace("FFFC echec 5", -60); Equal(Verdict.Waiting, Check(s, t, game).Verdict); // raté, mais la règle a été enregistrée depuis
+            trace("FFFC verrou", 5);
+            proof = Check(s, t, game);
+            Equal("Identique au lancement", proof.Word); True(proof.How.Contains("avec le verrou") && proof.How.EndsWith("pas relu pendant la partie"), proof.How);
+            foreach (string blocked in new[] { "0", "1", "5", "9009", "-1073741819", "" }) { trace("FFFC echec " + blocked, 5); True(Check(s, t, game).Next.Contains("absent, abîmé ou bloqué"), blocked); }
+            trace("FFFC echec 100000", 5); True(Check(s, t, game).Next.Contains("ne l'applique pas"), Check(s, t, game).Next);
+            trace("FFFC echec 100005", 5);
+            proof = Check(s, t, game);
+            Equal("Sans verrou", proof.Word); True(proof.Next.Contains("Windows a refusé le verrou : " + new System.ComponentModel.Win32Exception(5).Message.TrimEnd('.')), proof.Next);
+            trace("FFFC", 5); Equal("Sans verrou", Check(s, t, game).Word); // le fichier de lancement n'a pas pu être réécrit
+            trace("FF verrou", 5); Equal("Différent", Check(s, t, game).Word);
+            trace("", 5); Equal("Inconnu", Check(s, t, game).Seen);
+
+            // Retiré : le jeu lancé avec garde son verrou jusqu'à sa fermeture.
+            s.Save(LockRule("jeu.exe", t, false));
+            trace("FFFC verrou", -60);
+            proof = Check(s, t, game);
+            Equal(Verdict.Waiting, proof.Verdict); True(proof.How.Contains("avec le verrou"), proof.How);
+            trace("FFFC", 5); Equal("Identique au lancement", Check(s, t, game).Word);
+        }
+
+        private static void Test_verrou_dans_les_anciennes_regles_et_les_exports()
+        {
+            Topology t = X3D();
+            // Règle d'avant le verrou : relue sans lui, et son fichier de lancement ne bouge pas.
+            string dir = Path.Combine(work, "verrou-ancien");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "regles.json"), "[{\"Exe\":\"cs2.exe\",\"Title\":\"Counter-Strike 2\",\"Protected\":true,\"Mask\":\"FFFC\",\"AppId\":730,\"Launcher\":null,\"LauncherPath\":null,\"File\":null,\"Threads\":16,\"Updated\":5}]");
+            RuleStore old = Store("verrou-ancien", t);
+            Equal(false, old.Get("cs2.exe").Locks); Equal(RuleStore.LaunchScript(0xFFFC, 16), File.ReadAllText(old.LaunchFile("cs2.exe")));
+
+            RuleStore a = Store("verrou-export", t);
+            a.Save(LockRule("cs2.exe", t));
+            Equal(true, Store("verrou-export", t).Get("cs2.exe").Locks); // gardé après une relance
+            string path = Path.Combine(work, "verrou.json");
+            RuleFile.Export(path, a.All(), t);
+            Equal(false, PlanFor(a, t, path).Single().Selectable);
+            ImportItem item = PlanFor(old, t, path).Single();
+            Equal("Sans cœur 0 (2 à 15), avec verrou, jeu lancé par Steam", item.Sub); Equal("Remplace : Sans cœur 0 (2 à 15), jeu lancé par Steam", item.Note);
+            Equal(false, old.Get("cs2.exe").Locks); // regarder ne change rien
+            old.Import(new[] { item.Rule });
+            Equal(true, Store("verrou-ancien", t).Get("cs2.exe").Locks); Equal(RuleStore.LaunchScript(0xFFFC, 16, true), File.ReadAllText(old.LaunchFile("cs2.exe")));
+            True(File.Exists(Path.Combine(old.LaunchDirectory, RuleStore.LockName)), "programme du verrou en place après un import");
+
+            // Fichier d'une version sans verrou : l'importer retire l'option, et le dit avant.
+            string former = Handmade("verrou-sans", "{\"Exe\":\"cs2.exe\",\"Protected\":true,\"Mask\":\"FFFC\",\"AppId\":730,\"Threads\":16}");
+            Equal("Remplace : Sans cœur 0 (2 à 15), avec verrou, jeu lancé par Steam", PlanFor(old, t, former).Single().Note);
+            // Autre processeur : le choix suit. Sans effet pour un autre launcher, une appli ou tous les cœurs : il n'est pas gardé.
+            Topology laptop = Laptop();
+            item = PlanFor(Store("verrou-portable", laptop), laptop, path).Single();
+            Equal(0xFFCUL, item.Rule.MaskValue); Equal(true, item.Rule.CoreLock);
+            const string end = ",\"CoreLock\":true,\"Threads\":16}";
+            foreach (string useless in new[] { "{\"Exe\":\"a.exe\",\"Protected\":true,\"Launcher\":\"bsg\",\"Mask\":\"FFFC\"" + end, "{\"Exe\":\"a.exe\",\"Mask\":\"FFFC\"" + end, "{\"Exe\":\"a.exe\",\"Protected\":true,\"Mask\":\"FFFF\"" + end })
+                Equal(false, PlanFor(old, t, Handmade("verrou-inutile", useless)).Single().Rule.CoreLock);
+        }
+
+        private static void Test_verrou_tout_remettre_comme_avant()
+        {
+            ulong all = Topology.Detect().All;
+            var b = new Bench("remise-verrou", Config);
+            string game = Copy("jeuverrouremise.exe"), command = "\"" + game + "\" --dormir 60";
+            b.Store.Save(LockRule("jeuverrouremise.exe", Topology.Detect()));
+            b.Pass(); True(LaunchOptions.IsOurs(b.Options(730)), "Steam réglé"); b.SteamOpen = true;
+            LaunchLikeSteam(b.Store, "jeuverrouremise.exe", command);
+            Equal(all & ~Topology.Detect().Cores[0], Mask(WaitFor("jeuverrouremise", 1)));
+            b.Reset.Start(b.Engine.Tick());
+            True(b.Step("Règles et cœurs").Text.Contains("Jeu est ouvert : il garde ses cœurs jusqu'à sa fermeture"), b.Step("Règles et cœurs").Text);
+            KillAll("jeuverrouremise");
+            // Steam appelle encore le fichier : le jeu démarre avec tous ses cœurs, sans verrou.
+            LaunchLikeSteam(b.Store, "jeuverrouremise.exe", command);
+            Process free = WaitFor("jeuverrouremise", 1);
+            Equal(all, Mask(free)); free.ProcessorAffinity = new IntPtr(1); Equal(1UL, Mask(free)); KillAll("jeuverrouremise");
+            b.SteamOpen = false; Equal(true, b.Pass()); Equal(Config, File.ReadAllText(Account(b.Root, 0)));
+            b.Keys.Dispose();
+        }
+
+        private static void Test_verrou_son_programme_ne_reste_que_s_il_sert()
+        {
+            Topology t = X3D();
+            RuleStore s = Store("verrou-menage", t);
+            string program = Path.Combine(s.LaunchDirectory, RuleStore.LockName);
+            s.Save(LockRule("a.exe", t)); s.Save(LockRule("b.exe", t));
+            // Même numéro de version que ProcessLight, dans les propriétés du fichier.
+            Equal(FileVersionInfo.GetVersionInfo(self).FileVersion, FileVersionInfo.GetVersionInfo(program).FileVersion);
+
+            s.Save(LockRule("a.exe", t, false)); True(File.Exists(program), "l'autre jeu s'en sert encore");
+            s.Delete("b.exe"); Equal(false, File.Exists(program));
+
+            // Règle suspendue : son fichier de lancement attend le retour du processeur, avec son verrou.
+            s.Save(LockRule("a.exe", t));
+            RuleStore other = Store("verrou-menage", Laptop());
+            other.Save(LockRule("c.exe", Laptop(), false)); True(File.Exists(program), "une règle suspendue le garde");
+
+            // En train de lancer un jeu : la règle est enregistrée quand même, et il part à la modification suivante.
+            s = Store("verrou-menage", t);
+            using (new FileStream(program, FileMode.Open, FileAccess.Read, FileShare.Read)) { s.Delete("a.exe"); Equal(null, s.Get("a.exe")); True(File.Exists(program), "tenu ouvert"); }
+            s.Delete("c.exe"); Equal(false, File.Exists(program));
+        }
+
+        private static void Test_page_l_alerte_d_un_programme_parti_ne_casse_pas_l_affichage()
+        {
+            Topology t = X3D();
+            RuleStore s = Store("page-parti", t);
+            MainWindow ui = Ui(Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, FakeSteam("steam-page-parti", Config), () => true, id => true), t), Short("page-parti", new FakePower()));
+            ui.Update(new List<ProgramEntry> { new ProgramEntry { Exe = "Discord.exe", Title = "Discord", Count = 1, HasWindow = true } });
+            ui.Select("Discord.exe");
+            ui.Open(new Alert { Exe = "parti.exe" }); // sa règle a été supprimée entre l'alerte et le clic
+            ui.Update(new List<ProgramEntry>()); // puis le programme affiché se ferme
+            Equal("Discord", Part<TextBlock>(ui, "DTitle").Text); True(Part<TextBlock>(ui, "DExe").Text.Contains("Fermé"), Part<TextBlock>(ui, "DExe").Text);
+            ui.Window.Close();
+        }
+
+        private static void Test_verrou_propose_seulement_la_ou_il_sert()
+        {
+            Topology t = X3D();
+            RuleStore s = Store("verrou-page", t);
+            MainWindow ui = Ui(Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, FakeSteam("steam-verrou-page", Config), () => true, id => true), t), Short("verrou-page", new FakePower()));
+            var programs = new List<ProgramEntry> { new ProgramEntry { Exe = "cs2.exe", Title = "Counter-Strike 2", Kind = Kind.Protected, Locked = true, AppId = 730, Family = "steam", Count = 1, HasWindow = true }, new ProgramEntry { Exe = "Discord.exe", Title = "Discord", Count = 1, HasWindow = true } };
+            Func<bool> shown = () => Part<FrameworkElement>(ui, "LaunchCard").Visibility == Visibility.Visible && Part<FrameworkElement>(ui, "LockPane").Visibility == Visibility.Visible;
+            Action<string> preset = name => Press(Part<WrapPanel>(ui, "Presets").Children.OfType<Button>().Single(b => (string)b.Content == name));
+            CheckBox option = Part<CheckBox>(ui, "CoreLock");
+            Button save = Part<Button>(ui, "Save");
+            Action record = delegate { Press(save); ui.Update(programs); }; // enregistrer relit les vrais programmes de ce PC
+            ui.Update(programs);
+            ui.Select("Discord.exe"); preset("Sans cœur 0"); Equal(false, shown());
+            ui.Select("cs2.exe"); Equal(false, shown()); // tous les cœurs : rien à verrouiller
+            preset("Sans cœur 0"); Equal(true, shown()); Equal(false, option.IsChecked); // éteint par défaut
+            record(); Equal(false, s.Get("cs2.exe").CoreLock); Equal(false, save.IsEnabled);
+
+            option.IsChecked = true;
+            Equal(true, save.IsEnabled); Equal(false, s.Get("cs2.exe").CoreLock); // rien n'est fait avant « Enregistrer »
+            ui.Update(programs); Equal(true, option.IsChecked);
+            record(); Equal(true, s.Get("cs2.exe").Locks); Equal(false, save.IsEnabled);
+            Equal("Sans cœur 0, avec verrou", Part<System.Windows.Documents.Run>(ui, "ProofPreset").Text);
+            ui.Select("Discord.exe"); ui.Select("cs2.exe"); Equal(true, option.IsChecked);
+
+            // Un autre launcher, ou tous les cœurs : l'option disparaît, et n'est pas enregistrée.
+            Part<RadioButton>(ui, "ViaLauncher").IsChecked = true; Equal(false, shown());
+            Part<RadioButton>(ui, "ViaSteam").IsChecked = true; Equal(true, shown()); Equal(false, save.IsEnabled);
+            preset("Tous"); Equal(false, shown()); record(); Equal(false, s.Get("cs2.exe").CoreLock); Equal(false, save.IsEnabled);
+            preset("Sans SMT"); Equal(true, option.IsChecked); record(); Equal(true, s.Get("cs2.exe").Locks);
+            Press(Part<Button>(ui, "Delete")); ui.Update(programs); ui.Select("cs2.exe"); preset("Sans cœur 0"); Equal(false, option.IsChecked);
+            ui.Window.Close();
         }
 
         // ---- Demandé / Constaté ----
@@ -3012,7 +3321,21 @@ namespace ProcessLight.Tests
             elsewhere["cs2.exe"] = new KeyValuePair<DateTime, string>(store.LastLaunch("cs2.exe").When, "EasyAntiCheat_EOS.exe");
             ui.Update(programs); Capture(ui, folder, "2-jeu-demarre-ailleurs-petite-fenetre");
             ui.Window.Width = 1060; ui.Window.Height = 860; Capture(ui, folder, "2-jeu-demarre-ailleurs");
-            File.Delete(Path.ChangeExtension(store.LaunchFile("cs2.exe"), ".lance"));
+            // Le verrou : choisi, constaté, puis refusé.
+            elsewhere.Clear();
+            string launched = Path.ChangeExtension(store.LaunchFile("cs2.exe"), ".lance");
+            Part<CheckBox>(ui, "CoreLock").IsChecked = true; Capture(ui, folder, "14-verrou-choisi");
+            store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = t.WithoutCore0, AppId = 730, CoreLock = true });
+            ui.Update(programs); Capture(ui, folder, "14-verrou-a-relancer");
+            Thread.Sleep(50); File.WriteAllText(launched, "FFFC verrou"); programs[0].Started = DateTime.Now;
+            ui.Update(programs); Capture(ui, folder, "14-verrou");
+            File.WriteAllText(launched, "FFFC echec 1"); ui.Update(programs); Capture(ui, folder, "14-verrou-absent");
+            File.WriteAllText(launched, "FFFC echec 100005"); ui.Update(programs); Capture(ui, folder, "14-verrou-refuse");
+            ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "14-verrou-refuse-petite-fenetre");
+            ui.Window.Width = 1060; ui.Window.Height = 860;
+            store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = t.WithoutCore0, AppId = 730 });
+            ui.Select("cs2.exe");
+            File.Delete(launched);
             ui.Update(programs); Capture(ui, folder, "2-jeu-pas-relance");
             ui.Select("Discord.exe"); ui.Update(programs); Capture(ui, folder, "3-appli");
             ui.Select("firefox.exe"); ui.Update(programs); Capture(ui, folder, "3-appli-differente");

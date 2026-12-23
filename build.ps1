@@ -51,8 +51,16 @@ if (-not (Test-Path $ico)) {
 
 $refs = 'System.dll', 'System.Core.dll', 'System.Xml.dll', 'Microsoft.CSharp.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll', 'System.Xaml.dll',
         'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll', 'WPF\UIAutomationTypes.dll' | ForEach-Object { "/r:$fw\$_" }
+# Le verrou des cœurs est un programme à part, rangé dans ProcessLight.exe. Il porte le même numéro de version, écrit dans src\App.cs.
+$lock = Join-Path $obj 'ProcessLight.Verrou.exe'
+$version = [regex]::Matches([IO.File]::ReadAllText("$root\src\App.cs"), '(?m)^\[assembly: Assembly(File)?Version\("[\d.]+"\)\]') | ForEach-Object Value
+if (@($version).Count -ne 2) { throw 'Le numéro de version est introuvable dans src\App.cs.' }
+[IO.File]::WriteAllLines("$obj\Verrou.version.cs", [string[]](@('using System.Reflection;') + $version))
+& "$fw\csc.exe" /nologo /noconfig /platform:x64 /optimize+ /warnaserror+ /codepage:65001 /target:exe "/r:$fw\System.dll" "/out:$lock" "$root\src\verrou\Verrou.cs" "$obj\Verrou.version.cs"
+if ($LASTEXITCODE -ne 0) { throw 'La compilation du verrou a échoué.' }
+
 $common = @('/nologo', '/noconfig', '/platform:x64', '/optimize+', '/warnaserror+', '/codepage:65001',
-            "/resource:$root\src\MainWindow.xaml,MainWindow.xaml", "/resource:$ico,processlight.ico") + $refs
+            "/resource:$root\src\MainWindow.xaml,MainWindow.xaml", "/resource:$ico,processlight.ico", "/resource:$lock,ProcessLight.Verrou.exe") + $refs
 $src = @((Get-ChildItem "$root\src\*.cs").FullName)
 
 & "$fw\csc.exe" @common /target:winexe "/win32icon:$ico" "/win32manifest:$root\src\app.manifest" "/out:$obj\ProcessLight.exe" @src

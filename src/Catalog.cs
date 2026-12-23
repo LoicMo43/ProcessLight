@@ -97,7 +97,7 @@ namespace ProcessLight
             "System", "Registry", "Secure System", "Memory Compression", "smss", "csrss", "wininit", "winlogon", "services",
             "lsass", "lsaiso", "svchost", "fontdrvhost", "dwm", "sihost", "ctfmon", "conhost", "dllhost", "RuntimeBroker",
             "taskhostw", "SecurityHealth*", "MsMpEng", "NisSrv", "LogonUI", "ShellExperienceHost", "StartMenuExperienceHost",
-            "SearchHost", "TextInputHost", "ApplicationFrameHost", "WUDFHost", "audiodg", "spoolsv", "smartscreen", "ProcessLight"
+            "SearchHost", "TextInputHost", "ApplicationFrameHost", "WUDFHost", "audiodg", "spoolsv", "smartscreen", "ProcessLight", "ProcessLight.Verrou"
         };
 
         public static readonly LauncherFamily[] Families =
