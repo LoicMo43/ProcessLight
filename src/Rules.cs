@@ -102,6 +102,28 @@ namespace ProcessLight
         public ulong Mask;
         /// <summary>Pourquoi le fichier n'a pas pu être lu, ou null.</summary>
         public string Unreadable;
+        /// <summary>Programme qui a démarré le jeu à la place de ce lancement (StarterOf), ou null si rien de tel n'a été vu.</summary>
+        public string Elsewhere;
+
+        /// <summary>Un jeu démarré à cette heure peut venir de ce lancement : un lanceur d'anticheat prend parfois du temps.</summary>
+        public bool Covers(DateTime started) { return started >= When.AddSeconds(-5) && started <= When.AddMinutes(3); }
+
+        /// <summary>
+        /// Programme déjà ouvert avant ce lancement et qui a pourtant démarré ce jeu : service, launcher, explorateur.
+        /// Le jeu n'a alors pas reçu les cœurs du fichier. Null s'il vient du fichier, ou si on n'a pas pu voir d'où il vient.
+        /// </summary>
+        public string StarterOf(ProcInfo game)
+        {
+            long launch = When.AddSeconds(-5).ToFileTime();
+            ProcInfo child = game;
+            for (int depth = 0; depth < 32 && child.Parent != null; depth++, child = child.Parent)
+            {
+                if (Catalog.BaseName(child.Parent.Name).Equals("cmd", StringComparison.OrdinalIgnoreCase)) return null; // il exécute le fichier de lancement
+                // Fermé, son numéro a pu servir depuis à un autre programme : on n'accuse que celui qu'on a vu ouvert en même temps.
+                if (child.Parent.CreateTime < launch) return child.ParentOpen ? child.Parent.Name : null;
+            }
+            return null;
+        }
 
         internal static LaunchTrace Read(string path)
         {

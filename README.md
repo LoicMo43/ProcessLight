@@ -17,7 +17,7 @@ Un point rouge apparaît là où quelque chose ne marche pas. Tu peux passer d'u
 1. Ouvre ProcessLight et lance ton jeu. Il apparaît en haut de la liste.
 2. Choisis ses cœurs, puis **Enregistrer**.
 3. Pour un jeu Steam, ProcessLight règle Steam tout seul. La première fois, Steam doit être fermé : clique sur **Redémarrer Steam maintenant**, ou ferme-le quand tu veux et ProcessLight le fera à ce moment-là.
-4. Lance le jeu comme d'habitude, puis regarde « Constaté » dans ProcessLight : « Identique », en vert, veut dire que le jeu a été lancé avec les cœurs demandés.
+4. Lance le jeu comme d'habitude, puis regarde « Constaté » dans ProcessLight : « Identique au lancement », en vert, veut dire que le jeu a été lancé avec les cœurs demandés.
 
 Ensuite, tu peux changer les cœurs sans redémarrer Steam. Tes options de lancement existantes (`-novid`…) sont gardées.
 
@@ -71,7 +71,7 @@ Quand une nouvelle version est publiée, **Mise à jour disponible** apparaît e
 
 | | Appli | Launcher (hors Steam, Riot, Xbox) | Jeu protégé | Anticheat, Windows |
 |---|---|---|---|---|
-| Lit son nom et sa charge dans la liste globale de Windows | oui | oui | oui | oui, sans l'afficher |
+| Lit son nom et sa charge dans la liste globale de Windows | oui | oui | oui | oui, sans l'afficher, sauf s'il a démarré un jeu réglé |
 | Demande à Windows dans quel dossier il est rangé, sans l'ouvrir | oui | oui | oui | non |
 | L'ouvre pour régler ses cœurs | seulement si tu lui donnes une règle | seulement si un de ses jeux a une règle | jamais | jamais |
 
@@ -102,9 +102,10 @@ Chaque programme réglé n'a qu'un statut, en haut de sa page : les threads **de
 
 | Verdict | Ce que ça veut dire |
 |---|---|
-| **Identique** (vert) | constaté égal à demandé. Le vert ne sert à rien d'autre. |
+| **Identique** (vert) | appli : constaté égal à demandé, relu sans cesse |
+| **Identique au lancement** (vert) | jeu protégé : il a reçu les cœurs demandés en démarrant. Il n'est pas relu pendant la partie. |
 | **En attente** (gris) | rien à comparer : programme fermé, ou jeu à relancer |
-| **Pas de preuve** (gris) | le launcher est réglé, mais son lien avec le jeu n'a pas été vu |
+| **Pas de preuve** (gris) | le launcher est réglé, mais son lien avec le jeu n'a pas été vu ; ou un autre programme que le fichier de lancement a démarré le jeu Steam |
 | **Différent, Refusé, Suspendue, Sans effet, Bloqué** (rouge) | la règle n'est pas appliquée, avec la raison |
 
 Un verdict rouge se voit aussi sans ouvrir la page du programme :
@@ -124,7 +125,10 @@ D'où vient le constat :
 - Si le processeur change (SMT coupé dans le BIOS, par exemple), les règles sont suspendues au lieu de viser de mauvais cœurs.
 - Le pourcentage sous chaque thread montre la charge du PC en direct. Pendant une partie, les cœurs décochés doivent être nettement plus calmes.
 
-**Limite :** ProcessLight n'ouvre pas les jeux protégés, donc il ne peut pas voir si un jeu change ses propres cœurs après son lancement.
+**Limites :**
+
+- ProcessLight n'ouvre pas les jeux protégés, donc il ne peut pas voir si un jeu change ses propres cœurs après son lancement. C'est pour ça qu'il écrit « pas relu pendant la partie ».
+- Pour un jeu Steam, il regarde quel programme l'a démarré. Si ce programme s'est fermé avant d'être vu, il ne reste que l'heure : le jeu doit s'être ouvert dans les trois minutes après le lancement noté.
 
 Et un réglage bien appliqué n'est pas forcément un gain : compare les FPS et les 0,1 % low avec et sans.
 
@@ -216,7 +220,7 @@ Pour voir tous les écrans sans ouvrir ProcessLight :
 **Publier une version**, avec git et GitHub CLI (`gh`) installés et connectés :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\publier.ps1 -Version 1.3.1 -Notes "- Ce qui change"
+powershell -ExecutionPolicy Bypass -File .\publier.ps1 -Version 1.3.2 -Notes "- Ce qui change"
 ```
 
 Le script change le numéro de version, lance les tests, envoie le code, publie le programme, puis vérifie ce que GitHub propose. Le dépôt est écrit dans `src\Updater.cs` et doit être public.

@@ -21,7 +21,7 @@ namespace ProcessLight
     public sealed class Proof
     {
         public readonly Verdict Verdict;
-        /// <summary>Le verdict en un mot.</summary>
+        /// <summary>Le verdict en quelques mots.</summary>
         public readonly string Word;
         /// <summary>Cœurs constatés, ou « Rien ».</summary>
         public readonly string Seen;
@@ -37,12 +37,17 @@ namespace ProcessLight
         private const string Nothing = "Rien";
         private const string OtherTool = "Remis trois fois, rechangé à chaque fois. Si Process Lasso ou un outil semblable tourne, ferme-le.";
         private const string SeeLaunch = "regarde « Lancement du jeu ».";
+        private const string NoProof = "Pas de preuve", LookAtLoad = "Regarde la charge ci-dessous pendant que le jeu tourne : les threads décochés doivent rester calmes.";
+        /// <summary>Un jeu protégé peut changer ses cœurs lui-même : ce qui a été noté au départ ne dit rien de la suite.</summary>
+        private const string NotReread = ", pas relu pendant la partie";
 
         private static Proof Wait(string seen, string how, string next) { return new Proof(Verdict.Waiting, "En attente", seen, how, next); }
         private static Proof Same(string seen, string how, string next = null) { return new Proof(Verdict.Same, "Identique", seen, how, next); }
+        /// <summary>Jeu protégé : ses cœurs étaient les bons au départ, et personne ne les a relus ensuite.</summary>
+        private static Proof SameAtLaunch(string seen, string how, string next = null) { return new Proof(Verdict.Same, "Identique au lancement", seen, how, next); }
         private static Proof Problem(string word, string seen, string how, string next) { return new Proof(Verdict.Problem, word, seen, how, next); }
 
-        /// <param name="last">Dernier démarrage noté (RuleStore.LastTrace), ou null.</param>
+        /// <param name="last">Dernier démarrage noté (Engine.TraceOf), ou null.</param>
         /// <param name="launcher">État du launcher réglé pour ce jeu, ou null.</param>
         public static Proof Of(Rule rule, ProgramEntry entry, LaunchTrace last, LauncherStatus launcher, SteamLinkState steam, Topology topology)
         {
@@ -79,17 +84,24 @@ namespace ProcessLight
             string start = !ready ? "Il reste à régler Steam : " + SeeLaunch : open ? "Relance le jeu depuis Steam." : "Lance le jeu depuis Steam, comme d'habitude.";
             if (steam == SteamLinkState.Failed && last == null) return Problem("Bloqué", Nothing, "ProcessLight n'arrive pas à régler Steam", "Pour voir la raison, " + SeeLaunch);
 
-            if (open && (last == null || !SameLaunch(game, last))) return Wait(Nothing, "Aucune trace pour le jeu ouvert", start);
+            if (open && (last == null || !last.Covers(game.Started))) return Wait(Nothing, "Aucune trace pour le jeu ouvert", start);
             if (last == null) return Wait(Nothing, "Jamais lancé avec cette règle", start);
+            if (last.Elsewhere != null)
+            {
+                // Ouvert à la main ou par Steam sans la ligne : il suffit de le relancer. Un service ou un autre launcher, lui, recommencera.
+                LauncherFamily family = Catalog.FamilyOf(last.Elsewhere);
+                bool relaunch = Catalog.IsLauncher(last.Elsewhere) && (family == null || family.Id == "steam");
+                return new Proof(Verdict.Waiting, NoProof, Nothing, "Démarré par " + last.Elsewhere + ", pas par le fichier de lancement", relaunch ? start : LookAtLoad);
+            }
 
-            string how = "Lancé " + At(last.When);
+            string launched = "Lancé " + At(last.When), how = launched + NotReread;
             bool changedSince = ChangedSince(rule, last);
             if (last.Refused) return changedSince ? Wait(Topology.List(all), how, start)
                 : Problem("Refusé", Topology.List(all), how, "Ces cœurs ont été refusés au lancement. Vérifie-les et enregistre à nouveau.");
-            if (last.Mask == 0) return Wait("Inconnu", how + " par une ancienne version", start);
+            if (last.Mask == 0) return Wait("Inconnu", launched + " par une ancienne version", start);
             if (last.Mask != wanted) return changedSince ? Wait(Topology.List(last.Mask), how, "Tu as changé les cœurs depuis. " + start)
                 : Problem("Différent", Topology.List(last.Mask), how, start);
-            return Same(Topology.List(wanted), how, ready ? null : start);
+            return SameAtLaunch(Topology.List(wanted), how, ready ? null : start);
         }
 
         /// <summary>Le launcher est relu, pas le jeu : le constat est ce que le jeu a reçu de lui, noté quand on l'a vu démarrer.</summary>
@@ -99,13 +111,13 @@ namespace ProcessLight
             if (rule.LauncherKey == null) return Problem("Sans effet", Nothing, name + " n'est pas réglé par ProcessLight", "Cette règle ne sert à rien tant que le jeu passe par " + name + ".");
 
             bool open = game.Count > 0, taken = launcher != null && launcher.State == LauncherState.UsedByOtherGame;
-            string received = last == null ? null : "Hérité de " + name + " " + At(last.When);
+            string received = last == null ? null : "Hérité de " + name + " " + At(last.When) + NotReread;
 
             // Le jeu garde les cœurs reçus à son démarrage, que le launcher soit encore ouvert ou non.
             // La note porte l'heure exacte de départ : à une milliseconde près, c'est une autre partie.
             if (open && last != null && Math.Abs((game.Started - last.When).TotalMilliseconds) < 1 && (launcher == null || !launcher.GameFromElsewhere))
             {
-                if (last.Mask == wanted) return Same(Topology.List(wanted), received);
+                if (last.Mask == wanted) return SameAtLaunch(Topology.List(wanted), received);
                 string again = taken ? "Pour ce jeu, " + SeeLaunch : "Relance le jeu depuis " + name + ".";
                 return ChangedSince(rule, last) ? Wait(Topology.List(last.Mask), received, "Tu as changé les cœurs depuis. " + again)
                     : Problem("Différent", Topology.List(last.Mask), received, again);
@@ -116,7 +128,7 @@ namespace ProcessLight
             {
                 if (open) return Wait(Nothing, "Aucune trace pour le jeu ouvert", "Relance-le depuis " + name + " pendant que ProcessLight tourne.");
                 if (taken) return Wait(Nothing, name + " est fermé et réservé à " + launcher.OtherGame, "Pour ce jeu, " + SeeLaunch);
-                return lastWasRight ? Same(Topology.List(wanted), received) : Wait(Nothing, name + " est fermé", "Ouvre " + name + " pendant que ProcessLight tourne, puis lance le jeu.");
+                return lastWasRight ? SameAtLaunch(Topology.List(wanted), received) : Wait(Nothing, name + " est fermé", "Ouvre " + name + " pendant que ProcessLight tourne, puis lance le jeu.");
             }
 
             string seen = Cores(launcher.Masks), how = "Sur " + name + ", relu " + At(launcher.ReadAt);
@@ -124,11 +136,10 @@ namespace ProcessLight
             if (launcher.State == LauncherState.Denied) return Problem("Refusé", seen, how, "Windows refuse de régler " + name + ", sans doute parce qu'il tourne en administrateur : " + SeeLaunch);
             if (launcher.State == LauncherState.Overridden) return Problem("Différent", seen, how, OtherTool);
 
-            if (lastWasRight) return Same(Topology.List(wanted), received);
+            if (lastWasRight) return SameAtLaunch(Topology.List(wanted), received);
             if (!open) return Wait(seen, "Sur " + name + ", jeu fermé", "Lance le jeu depuis " + name + ".");
             if (launcher.GameIsOlder) return Wait(seen, "Sur " + name + ", mais le jeu était déjà ouvert", "Relance le jeu pour qu'il prenne ces cœurs.");
-            return new Proof(Verdict.Waiting, "Pas de preuve", seen, "Sur " + name + ", mais son lien avec le jeu n'a pas été vu",
-                "Regarde la charge ci-dessous pendant que le jeu tourne : les threads décochés doivent rester calmes.");
+            return new Proof(Verdict.Waiting, NoProof, seen, "Sur " + name + ", mais son lien avec le jeu n'a pas été vu", LookAtLoad);
         }
 
         /// <summary>Threads courts : le constat est la valeur que Windows annonce en vigueur, pas celle qu'on vient d'écrire.</summary>
@@ -151,9 +162,6 @@ namespace ProcessLight
         internal static string Quote(string name) { return "«\u00A0" + name + "\u00A0»"; }
 
         private static bool ChangedSince(Rule rule, LaunchTrace last) { return new DateTime(rule.Updated, DateTimeKind.Utc).ToLocalTime() > last.When; }
-
-        /// <summary>Le jeu ouvert est bien celui que la règle a démarré.</summary>
-        private static bool SameLaunch(ProgramEntry game, LaunchTrace last) { return game.Started >= last.When.AddSeconds(-5) && game.Started <= last.When.AddMinutes(3); }
 
         /// <summary>« 2 à 15 », ou le détail quand les processus n'ont pas tous les mêmes cœurs.</summary>
         private static string Cores(List<ulong> masks)

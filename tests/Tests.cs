@@ -1103,6 +1103,41 @@ namespace ProcessLight.Tests
             KillAll("jeufinal"); KillAll("faux_lanceur");
         }
 
+        /// <summary>Un jeu démarré par un service ou un launcher déjà ouvert n'a pas reçu les cœurs du fichier, même s'il s'ouvre au même moment.</summary>
+        private static void Test_jeu_Steam_demarre_sans_son_fichier_de_lancement()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s = Store("ailleurs");
+            var engine = new Engine(s, t);
+            Watch watch = Watching(s, engine, new SteamLink(s, s.DataDirectory, FakeSteam("steam-ailleurs", Config), () => true, id => true), t);
+            s.Save(new Rule { Exe = "jeuailleurs.exe", Title = "Jeu", Protected = true, MaskValue = t.WithoutCore0, AppId = 730 });
+            Rule rule = s.Get("jeuailleurs.exe");
+            Func<Proof> proof = () => watch.ProofOf(rule, Watch.EntryOf(rule, engine.Tick()));
+            string game = Copy("jeuailleurs.exe"), signal = Path.Combine(work, "signal-e-"), command = "\"" + game + "\" --dormir 20";
+
+            LaunchLikeSteam(s, rule.Exe, command);
+            WaitFor("jeuailleurs", 1);
+            Equal("Identique au lancement", proof().Word);
+            KillAll("jeuailleurs");
+
+            Process service = Fake("servicejeu.exe", "--lancer-quand \"" + signal + "\" \"" + game + "\" 20");
+            Thread.Sleep(600);
+            File.WriteAllText(signal + 1, "");
+            Equal(t.All, Mask(WaitFor("jeuailleurs", 1))); // aucun cœur retiré
+            File.SetLastWriteTime(Path.ChangeExtension(s.LaunchFile(rule.Exe), ".lance"), service.StartTime.AddSeconds(5.3)); // noté au même moment
+            Proof seen = proof();
+            Equal("Pas de preuve", seen.Word); Equal(Verdict.Waiting, seen.Verdict); Equal("Rien", seen.Seen);
+            True(seen.How.Contains("servicejeu.exe"), seen.How);
+            KillAll("jeuailleurs");
+            seen = proof();
+            Equal("Pas de preuve", seen.Word); True(seen.How.Contains("servicejeu.exe"), seen.How); // la partie finie, ce lancement ne prouve toujours rien
+
+            LaunchLikeSteam(s, rule.Exe, command);
+            WaitFor("jeuailleurs", 1);
+            Equal("Identique au lancement", proof().Word); // nouveau lancement, nouvelle preuve
+            KillAll("jeuailleurs"); KillAll("servicejeu");
+        }
+
         private static void Test_raccourci_ouvre_le_launcher_avec_les_coeurs()
         {
             Topology t = Topology.Detect();
@@ -1241,6 +1276,7 @@ namespace ProcessLight.Tests
             Equal(Verdict.Waiting, Check(s, t, e).Verdict); // ouverte, pas encore relue
             e.Applied = ApplyResult.Applied; e.Masks = new List<ulong> { 0xFFFC, 0xFFFC, 0xFFFC };
             Equal(Verdict.Same, Check(s, t, e).Verdict);
+            Equal("Identique", Check(s, t, e).Word); // relue sans cesse : pas de réserve
             Equal("2 à 15", Check(s, t, e).Seen);
             e.Applied = ApplyResult.Denied; e.Masks = new List<ulong> { 0xFFFC, 0xFFFC, 0 }; // un seul processus illisible suffit
             Equal(Verdict.Problem, Check(s, t, e).Verdict);
@@ -1269,6 +1305,8 @@ namespace ProcessLight.Tests
             game.Started = launch.AddSeconds(1);
             Equal(Verdict.Same, Check(s, t, game).Verdict);
             Equal("2 à 15", Check(s, t, game).Seen);
+            Equal("Identique au lancement", Check(s, t, game).Word); // le jeu n'est pas relu : rien n'est dit de la partie
+            True(Check(s, t, game).How.EndsWith("pas relu pendant la partie"), Check(s, t, game).How);
             game.Started = launch.AddHours(-1); // la partie ouverte n'est pas celle qui a été notée
             Equal(Verdict.Waiting, Check(s, t, game).Verdict);
             Equal("Rien", Check(s, t, game).Seen);
@@ -1285,6 +1323,30 @@ namespace ProcessLight.Tests
             trace(refused, "FFFC", launch.AddSeconds(5));
             Equal("Refusé", Check(s, t, game).Word);
             Equal("0 à 15", Check(s, t, game).Seen);
+        }
+
+        /// <summary>D'où vient le jeu, quand son fichier de lancement vient de noter quelque chose.</summary>
+        private static void Test_origine_d_un_jeu_Steam()
+        {
+            var trace = new LaunchTrace { When = DateTime.Now };
+            Func<double, long> at = seconds => trace.When.AddSeconds(seconds).ToFileTime();
+            ProcInfo steam = Proc(1, 0, "steam.exe", at(-900)), file = Proc(2, 1, "cmd.exe", at(-0.2)), anticheat = Proc(3, 2, "start_protected_game.exe", at(-0.1));
+            ProcInfo direct = Proc(4, 2, "jeu.exe", at(-0.1)), later = Proc(5, 3, "jeu.exe", at(20));
+            Seen(new List<ProcInfo>(), steam, file, anticheat, direct, later);
+            Equal(null, trace.StarterOf(direct)); Equal(null, trace.StarterOf(later));
+
+            // Le fichier de lancement est déjà fermé, comme presque toujours : pas d'accusation.
+            Seen(new List<ProcInfo>(), steam, anticheat, direct = Proc(4, 2, "jeu.exe", at(-0.1)), later = Proc(5, 3, "jeu.exe", at(20)));
+            Equal(null, trace.StarterOf(direct)); Equal(null, trace.StarterOf(later));
+
+            // Déjà ouverts avant le lancement : le jeu ne vient pas du fichier.
+            ProcInfo service = Proc(6, 0, "EasyAntiCheat_EOS.exe", at(-900)), byService = Proc(7, 6, "jeu.exe", at(20)), bySteam = Proc(8, 1, "jeu.exe", at(1));
+            Seen(new List<ProcInfo>(), steam, service, byService, bySteam);
+            Equal("EasyAntiCheat_EOS.exe", trace.StarterOf(byService)); Equal("steam.exe", trace.StarterOf(bySteam));
+
+            // Vu il y a longtemps puis fermé : le numéro 6 a pu être repris par le fichier de lancement.
+            Seen(new List<ProcInfo> { service }, steam, byService = Proc(7, 6, "jeu.exe", at(20)));
+            Equal(service, byService.Parent); Equal(null, trace.StarterOf(byService));
         }
 
         private static void Test_constat_d_un_jeu_d_un_autre_launcher()
@@ -1308,6 +1370,8 @@ namespace ProcessLight.Tests
             game.Started = DateTime.Now.AddSeconds(5);
             s.NoteHeritage("jeu.exe", 0xFFFC, game.Started);
             Equal(Verdict.Same, Check(s, t, game, bsg).Verdict);
+            Equal("Identique au lancement", Check(s, t, game, bsg).Word);
+            True(Check(s, t, game, bsg).How.EndsWith("pas relu pendant la partie"), Check(s, t, game, bsg).How);
             Equal(Verdict.Same, Check(s, t, game, new LauncherStatus()).Verdict);
             game.Count = 0;
             Equal(Verdict.Same, Check(s, t, game, new LauncherStatus()).Verdict);
@@ -2382,11 +2446,11 @@ namespace ProcessLight.Tests
             {
                 ProgramEntry seen = engine.Tick().Single(e => e.Exe == "jeucoupe.exe");
                 Equal(LauncherState.Closed, engine.LauncherOf(seen.Exe).State);
-                Equal("Identique", Check(s, t, seen, engine.LauncherOf(seen.Exe)).Word);
+                Equal("Identique au lancement", Check(s, t, seen, engine.LauncherOf(seen.Exe)).Word);
             }
             // ProcessLight rouvert pendant la partie : la note est toujours là.
             RuleStore again = Store("coupe");
-            Equal("Identique", Check(again, t, new Engine(again, t).Tick().Single(e => e.Exe == "jeucoupe.exe")).Word);
+            Equal("Identique au lancement", Check(again, t, new Engine(again, t).Tick().Single(e => e.Exe == "jeucoupe.exe")).Word);
             KillAll("jeucoupe");
         }
 
@@ -2408,7 +2472,7 @@ namespace ProcessLight.Tests
             KillAll("lanceurchaine");
             ProgramEntry seen = engine.Tick().Single(e => e.Exe == "jeuchaine.exe");
             Equal(t.WithoutCore0, Mask(p));
-            Equal("Identique", Check(s, t, seen, engine.LauncherOf(seen.Exe)).Word);
+            Equal("Identique au lancement", Check(s, t, seen, engine.LauncherOf(seen.Exe)).Word);
             Equal(false, engine.AwaitingGame);
             KillAll("jeuchaine");
 
@@ -2943,6 +3007,11 @@ namespace ProcessLight.Tests
             ((RadioButton)ui.Window.FindName("ViaLauncher")).IsChecked = true; Capture(ui, folder, "2-jeu-autre-launcher");
             ((RadioButton)ui.Window.FindName("ViaSteam")).IsChecked = true; Capture(ui, folder, "2-jeu-steam-ouvert");
             steamOpen = false; link.Sync(); ui.Update(programs); Capture(ui, folder, "2-jeu");
+            ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "2-jeu-petite-fenetre");
+            var elsewhere = (Dictionary<string, KeyValuePair<DateTime, string>>)typeof(Engine).GetField("elsewhere", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(watch.Engine);
+            elsewhere["cs2.exe"] = new KeyValuePair<DateTime, string>(store.LastLaunch("cs2.exe").When, "EasyAntiCheat_EOS.exe");
+            ui.Update(programs); Capture(ui, folder, "2-jeu-demarre-ailleurs-petite-fenetre");
+            ui.Window.Width = 1060; ui.Window.Height = 860; Capture(ui, folder, "2-jeu-demarre-ailleurs");
             File.Delete(Path.ChangeExtension(store.LaunchFile("cs2.exe"), ".lance"));
             ui.Update(programs); Capture(ui, folder, "2-jeu-pas-relance");
             ui.Select("Discord.exe"); ui.Update(programs); Capture(ui, folder, "3-appli");

@@ -135,6 +135,8 @@ namespace ProcessLight
         /// <summary>Dernière partie notée pour chaque jeu.</summary>
         private readonly Dictionary<string, string> noted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private List<Returned> returned = new List<Returned>();
+        /// <summary>Jeux Steam démarrés par autre chose que leur fichier de lancement : l'heure du lancement noté, et ce programme.</summary>
+        private readonly Dictionary<string, KeyValuePair<DateTime, string>> elsewhere = new Dictionary<string, KeyValuePair<DateTime, string>>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Un launcher réglé est ouvert et son jeu pas encore : c'est le moment de regarder plus souvent.</summary>
         public bool AwaitingGame { get; private set; }
@@ -167,6 +169,15 @@ namespace ProcessLight
         public LauncherStatus LauncherOf(string exe)
         {
             lock (gate) { LauncherStatus s; return launchers.TryGetValue(exe, out s) ? s : null; }
+        }
+
+        /// <summary>Dernier démarrage noté pour cette règle (RuleStore.LastTrace), complété par ce qu'on a vu du jeu depuis.</summary>
+        public LaunchTrace TraceOf(Rule rule)
+        {
+            LaunchTrace trace = store.LastTrace(rule);
+            KeyValuePair<DateTime, string> seen;
+            lock (gate) if (trace != null && rule.UsesSteam && elsewhere.TryGetValue(rule.Exe, out seen) && seen.Key == trace.When) trace.Elsewhere = seen.Value;
+            return trace;
         }
 
         public List<ProgramEntry> Tick()
@@ -377,6 +388,18 @@ namespace ProcessLight
                 awaiting |= done != null && game.Count == 0;
             }
             AwaitingGame = awaiting;
+            foreach (Rule r in rules.Where(r => r.UsesSteam)) FindStarter(r, all.Where(p => Visible(p) && p.Name.Equals(r.Exe, StringComparison.OrdinalIgnoreCase)).ToList());
+        }
+
+        /// <summary>
+        /// Un jeu Steam ouvert juste après un lancement noté peut venir d'ailleurs. Retenu une fois vu : le jeu fermé, ce lancement ne prouve toujours rien.
+        /// </summary>
+        private void FindStarter(Rule rule, List<ProcInfo> game)
+        {
+            LaunchTrace trace = game.Count == 0 ? null : store.LastTrace(rule);
+            if (trace == null) return;
+            string starter = game.Where(p => trace.Covers(DateTime.FromFileTime(p.CreateTime))).Select(trace.StarterOf).FirstOrDefault(s => s != null);
+            if (starter != null) elsewhere[rule.Exe] = new KeyValuePair<DateTime, string>(trace.When, starter);
         }
 
         // ---- Cœurs d'origine ----

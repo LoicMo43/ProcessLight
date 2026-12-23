@@ -74,7 +74,7 @@ namespace ProcessLight
         /// <summary>Le verdict d'une règle. La liste, la page du programme et l'icône près de l'horloge passent toutes par ici.</summary>
         public Proof ProofOf(Rule rule, ProgramEntry program)
         {
-            return Proof.Of(rule, program, Store.LastTrace(rule), Engine.LauncherOf(rule.Exe), rule.UsesSteam ? Link.StateOf(rule) : SteamLinkState.Manual, Topology);
+            return Proof.Of(rule, program, Engine.TraceOf(rule), Engine.LauncherOf(rule.Exe), rule.UsesSteam ? Link.StateOf(rule) : SteamLinkState.Manual, Topology);
         }
 
         /// <summary>Le programme de cette règle s'il est ouvert, sinon le même, fermé.</summary>
