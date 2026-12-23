@@ -91,9 +91,12 @@ namespace ProcessLight
         [ScriptIgnore]
         public bool UsesSteam { get { return Protected && string.IsNullOrEmpty(Launcher) && string.IsNullOrEmpty(LauncherPath); } }
 
-        /// <summary>Le verrou des cœurs passe par le fichier de lancement de Steam : ailleurs, il n'a pas d'effet.</summary>
+        /// <summary>
+        /// Le verrou des cœurs est posé par le fichier de lancement : celui que Steam appelle pour le jeu, ou celui qu'un raccourci appelle pour ouvrir le launcher.
+        /// Ailleurs (appli, Riot, Xbox), il n'a pas d'effet.
+        /// </summary>
         [ScriptIgnore]
-        public bool Locks { get { return CoreLock && UsesSteam; } }
+        public bool Locks { get { return CoreLock && (UsesSteam || LauncherKey != null); } }
 
         [ScriptIgnore]
         public ulong MaskValue { get { return Topology.FromHex(Mask); } set { Mask = Topology.Hex(value); } }
@@ -111,6 +114,8 @@ namespace ProcessLight
         public bool Locked;
         /// <summary>Verrou demandé mais pas obtenu : le numéro rendu par le programme verrou ou par l'invite de commandes. Sinon null.</summary>
         public int? LockRefusal;
+        /// <summary>Verrou pas constaté, sans qu'on puisse dire qu'il manque : le launcher a été ouvert avant que ProcessLight puisse le voir.</summary>
+        public bool LockUnseen;
         /// <summary>Pourquoi le fichier n'a pas pu être lu, ou null.</summary>
         public string Unreadable;
         /// <summary>Programme qui a démarré le jeu à la place de ce lancement (StarterOf), ou null si rien de tel n'a été vu.</summary>
@@ -141,10 +146,11 @@ namespace ProcessLight
             var trace = new LaunchTrace { When = File.GetLastWriteTime(path) };
             try
             {
-                // « FFC », « FFC verrou » ou « FFC echec 1 » : voir RuleStore.LaunchScript.
+                // « FFC », « FFC verrou » ou « FFC echec 1 » : voir RuleStore.LaunchScript. « FFC inconnu » : voir Engine.NoteHeritage.
                 string[] words = Disk.Read(path).Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 trace.Mask = Topology.FromHex(words.FirstOrDefault());
                 trace.Locked = words.Length > 1 && words[1] == RuleStore.LockTaken;
+                trace.LockUnseen = words.Length > 1 && words[1] == RuleStore.LockUnseen;
                 int code;
                 if (words.Length > 1 && words[1] == RuleStore.LockMissed) trace.LockRefusal = int.TryParse(words.Last(), out code) ? code : 0;
             }
@@ -165,7 +171,7 @@ namespace ProcessLight
     {
         /// <summary>Le programme de src\verrou, que build.ps1 range dans ProcessLight.exe.</summary>
         public const string LockName = "ProcessLight.Verrou.exe";
-        internal const string LockTaken = "verrou", LockMissed = "echec";
+        internal const string LockTaken = "verrou", LockMissed = "echec", LockUnseen = "inconnu";
         private static readonly byte[] LockProgram = ReadLockProgram();
 
         private readonly object gate = new object();
@@ -246,7 +252,7 @@ namespace ProcessLight
             Rule old;
             rules.TryGetValue(rule.Exe, out old);
             // Règle suspendue : Steam appellera quand même ce fichier, le jeu doit démarrer.
-            if (rule.Protected) WriteLaunchFile(rule.Exe, Outdated(rule) ? (ulong?)null : rule.MaskValue, rule.Locks);
+            if (rule.Protected) WriteLaunchFile(rule.Exe, Outdated(rule) ? (ulong?)null : rule.MaskValue, rule);
             else if (old != null && old.Protected) WriteLaunchFile(rule.Exe, null);
             if (old == null || old.LauncherKey != rule.LauncherKey) File.Delete(HeritageFile(rule.Exe)); // noté pour un autre launcher
             rule.Updated = Math.Max(DateTime.UtcNow.Ticks, rules.Values.Select(r => r.Updated + 1).DefaultIfEmpty(0).Max());
@@ -289,11 +295,12 @@ namespace ProcessLight
         private string HeritageFile(string exe) { return Path.ChangeExtension(LaunchFile(exe), ".herite"); }
 
         /// <summary>Note les cœurs qu'un jeu a reçus de son launcher, à la date de démarrage du jeu.</summary>
-        public void NoteHeritage(string exe, ulong mask, DateTime started)
+        /// <param name="locked">Ce qu'on sait du verrou, dans les mots que LaunchTrace relit ; null s'il n'y en a pas.</param>
+        public void NoteHeritage(string exe, ulong mask, DateTime started, string locked = null)
         {
             lock (gate)
             {
-                Disk.Write(HeritageFile(exe), Topology.Hex(mask), Encoding.ASCII);
+                Disk.Write(HeritageFile(exe), Topology.Hex(mask) + (locked == null ? "" : " " + locked), Encoding.ASCII);
                 File.SetLastWriteTime(HeritageFile(exe), started);
             }
         }
@@ -311,8 +318,12 @@ namespace ProcessLight
             }
         }
 
+        /// <summary>Nom des groupes Windows où entrent les launchers verrouillés sur ces cœurs. Chaque dossier de règles a les siens : une copie d'essai ne se mêle pas de ceux de l'autre.</summary>
+        public string LockGroup(ulong mask) { return "ProcessLight." + Hash(launchDir.ToLowerInvariant()) + "." + Topology.Hex(mask); }
+
         /// <param name="locked">Avec le verrou des cœurs. Sans lui, le fichier est le même qu'avant son arrivée.</param>
-        public static string LaunchScript(ulong? mask, int threads, bool locked = false)
+        /// <param name="group">Pour un launcher : les groupes que ProcessLight a préparés (LockGroup). Null pour un jeu Steam.</param>
+        public static string LaunchScript(ulong? mask, int threads, bool locked = false, string group = null)
         {
             const string free = "start \"\" /b %*\r\n";
             if (!mask.HasValue) return "@echo off\r\n" + free;
@@ -326,7 +337,7 @@ namespace ProcessLight
                  : "for %%f in (\"%~dp0" + LockName + "\") do if not \"%%~zf\"==\"" + LockProgram.Length + "\" goto simple\r\n"
                  // Appelé sans « start », qui cacherait son résultat. Zéro : le jeu est démarré. Sinon il ne l'est pas, et il part comme sans verrou.
                  // Tout sur une ligne : l'invite de commandes relit son fichier entre deux lignes, et il a pu être réécrit entre-temps.
-                 + "\"%~dp0" + LockName + "\" " + hex + " %* && (" + note + " " + LockTaken + "&exit /b 0)\r\n"
+                 + "\"%~dp0" + LockName + "\" " + hex + (group == null ? "" : ":" + group) + " %* && (" + note + " " + LockTaken + "&exit /b 0)\r\n"
                  + ":simple\r\n"
                  + note + " " + LockMissed + " %errorlevel%\r\n" // avant « start », qui changerait ce numéro
                  + launch
@@ -342,12 +353,15 @@ namespace ProcessLight
             using (var copy = new MemoryStream()) { program.CopyTo(copy); return copy.ToArray(); }
         }
 
-        private void WriteLaunchFile(string exe, ulong? mask, bool locked = false)
+        /// <param name="rule">La règle de ce jeu, ou null quand il n'en a plus : il démarre alors avec tous ses cœurs.</param>
+        private void WriteLaunchFile(string exe, ulong? mask, Rule rule = null)
         {
+            bool locked = rule != null && rule.Locks;
             // À côté des fichiers de lancement : ProcessLight.exe peut être déplacé ou remplacé, Steam appellera toujours ceux-ci.
             string program = Path.Combine(launchDir, LockName);
             if (locked && mask.HasValue && !(File.Exists(program) && Disk.ReadBytes(program).SequenceEqual(LockProgram))) Disk.Write(program, LockProgram);
-            string script = LaunchScript(mask.HasValue ? (ulong?)topology.Clamp(mask.Value) : null, ThreadsNow, locked);
+            if (mask.HasValue) mask = topology.Clamp(mask.Value);
+            string script = LaunchScript(mask, ThreadsNow, locked, locked && mask.HasValue && !rule.UsesSteam ? LockGroup(mask.Value) : null);
             string path = LaunchFile(exe);
             if (!File.Exists(path) || Disk.Read(path, Encoding.ASCII) != script) Disk.Write(path, script, Encoding.ASCII);
             launchErrors.Remove(exe);
@@ -368,7 +382,7 @@ namespace ProcessLight
             bool game = rules.TryGetValue(exe, out rule) && rule.Protected;
             // Une appli n'a pas ce fichier. Règle périmée : l'ancien fichier la refusera de lui-même au lancement.
             if (game ? Outdated(rule) : !File.Exists(LaunchFile(exe))) { launchErrors.Remove(exe); return; }
-            try { WriteLaunchFile(exe, game ? (ulong?)rule.MaskValue : null, game && rule.Locks); }
+            try { WriteLaunchFile(exe, game ? (ulong?)rule.MaskValue : null, game ? rule : null); }
             catch (Exception e)
             {
                 if (!Disk.Refused(e)) throw;
@@ -385,10 +399,14 @@ namespace ProcessLight
             string name = Catalog.BaseName(exe).ToLowerInvariant();
             var safe = new StringBuilder();
             foreach (char c in name) safe.Append((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ? c : '_');
-            if (safe.ToString() == name) return name;
+            return safe.ToString() == name ? name : safe + "-" + Hash(name);
+        }
+
+        private static string Hash(string text)
+        {
             uint hash = 2166136261;
-            foreach (char c in name) hash = unchecked((hash ^ c) * 16777619);
-            return safe + "-" + hash.ToString("x8");
+            foreach (char c in text) hash = unchecked((hash ^ c) * 16777619);
+            return hash.ToString("x8");
         }
 
         // ---- Sauvegarde ----

@@ -34,20 +34,42 @@ Si ProcessLight ne peut pas régler un jeu tout seul, il affiche la ligne à col
 
 **Applis ordinaires (Discord, navigateur) :** le réglage s'applique tout de suite, puis à chaque ouverture tant que ProcessLight tourne près de l'horloge.
 
-## Verrouiller les cœurs d'un jeu Steam
+## Verrouiller les cœurs d'un jeu
 
 Un jeu peut reprendre lui-même les cœurs que tu as décochés. Avec **Verrouiller ces cœurs**, Windows le lui refuse. L'option se règle jeu par jeu et elle est éteinte au départ.
 
-1. Sur la page du jeu, sous « Lancement du jeu », active **Verrouiller ces cœurs**, puis **Enregistrer**.
-2. Relance le jeu depuis Steam. « Constaté » doit alors indiquer « avec le verrou ».
+Sur la page du jeu, sous « Lancement du jeu », active **Verrouiller ces cœurs**, puis **Enregistrer**. La suite dépend du launcher.
 
-- Steam lance d'abord un petit programme, `ProcessLight.Verrou.exe`. Il crée un groupe Windows (un « job ») limité aux cœurs choisis, y entre, démarre le jeu, puis se ferme. Le jeu reste dans ce groupe et ne peut pas en sortir.
-- Le verrou tient jusqu'à la fermeture du jeu, même si ProcessLight est fermé. Ce que le jeu ouvre, un navigateur par exemple, est limité aux mêmes cœurs jusqu'à sa propre fermeture.
-- Si le verrou échoue, le jeu démarre quand même avec les cœurs demandés, mais il peut en reprendre d'autres. ProcessLight affiche « Sans verrou », en rouge, avec la raison.
-- L'option n'apparaît que si elle a un effet : jeu lancé par Steam, avec au moins un cœur décoché.
+**Jeu Steam :** relance le jeu depuis Steam. « Constaté » doit alors indiquer « avec le verrou ».
+
+**Autre launcher (BSG, Epic, EA, Ubisoft, Battle.net, GOG, Rockstar ou « Autre… ») :**
+
+1. Clique sur **Créer un raccourci sur le Bureau**. Si le launcher est fermé, ProcessLight peut te demander où il est.
+2. Ferme complètement le launcher, même près de l'horloge.
+3. Ouvre-le avec ce raccourci pendant que ProcessLight tourne, puis lance le jeu comme d'habitude. « Constaté » doit alors indiquer « avec le verrou ».
+
+Comment ça marche :
+
+- Un petit programme, `ProcessLight.Verrou.exe`, entre dans un groupe Windows (un « job ») limité aux cœurs choisis, démarre le jeu ou le launcher, puis se ferme. Ce qu'il a démarré reste dans ce groupe et ne peut pas en sortir, et ce que ça ouvre y reste aussi.
+- Le verrou tient jusqu'à la fermeture du jeu, même si ProcessLight est fermé.
+- Si le verrou échoue, le jeu ou le launcher démarre quand même, une seule fois, mais les cœurs décochés peuvent être repris. ProcessLight affiche « Sans verrou », en rouge, avec la raison.
+- L'option n'apparaît que si elle a un effet : au moins un cœur décoché, et un launcher que ProcessLight peut régler. Riot et Xbox restent exclus.
+
+Avec un launcher autre que Steam :
+
+- **Le verrou vaut pour tout ce qui sort du launcher** : ses autres jeux, et le navigateur s'il en ouvre un, jusqu'à la fermeture de chacun.
+- Un launcher verrouillé garde les mêmes cœurs jusqu'à sa fermeture. Pour un jeu réglé sur d'autres cœurs, ferme le launcher et prends le raccourci de ce jeu.
+- Ouvert sans le raccourci, ou déjà ouvert quand tu prends le raccourci, le launcher n'a pas de verrou, et ProcessLight ne dira pas le contraire. Pareil pour un jeu démarré par un service plutôt que par son launcher.
+- ProcessLight voit le verrou en lisant la liste des programmes du groupe. S'il est fermé ou relancé pendant que le launcher est ouvert, le verrou tient toujours, mais il ne peut plus le lire : il affiche « verrou pas constaté ». Rouvre le launcher avec le raccourci pour avoir la preuve.
+- Un launcher qui réclame les droits administrateur ne peut pas être verrouillé : ProcessLight ne demande jamais ces droits.
+
+Ce qui a été essayé :
+
+- **Counter-Strike 2, avec Steam**, en local, sur un portable à 12 threads, avec « Sans cœur 0 » : pendant une minute, chargement compris, aucun thread du jeu n'a eu droit au cœur 0.
+- **Counter-Strike 2, ouvert par un faux launcher verrouillé**, en local et sans VAC (`-insecure`), sur le même portable : le jeu est resté dans le groupe pendant les 18 secondes mesurées, puis après la fermeture du launcher. Le deuxième thread du cœur 0 était occupé à 10 %, contre 63 % dans la même partie sans verrou. Le reste vient des autres programmes.
+- **Les autres launchers, seulement avec de faux programmes.** Aucun vrai launcher BSG, Epic, EA, Ubisoft, Battle.net, GOG ou Rockstar n'a été ouvert avec le verrou. L'un d'eux peut mal le supporter, par exemple pour se mettre à jour.
 - **Pas essayé :** FACEIT, EasyAntiCheat, BattlEye et le 9800X3D. Un anticheat peut voir que le jeu est dans un groupe Windows. Dans le doute, laisse l'option éteinte.
-- **Essayé avec Counter-Strike 2**, en local, sur un portable à 12 threads, avec « Sans cœur 0 » : pendant une minute, chargement compris, aucun thread du jeu n'a eu droit au cœur 0.
-- **Aucun gain de FPS démontré.** Avec la même méthode posée à la main, l'écart entre 6 parties verrouillées et 6 parties sur tous les cœurs restait dans la marge d'erreur.
+- **Aucun gain de FPS démontré.** Avec la même méthode posée à la main sur Counter-Strike 2, l'écart entre 6 parties verrouillées et 6 parties sur tous les cœurs restait dans la marge d'erreur.
 
 ## Threads courts, pour tout le PC
 
@@ -70,7 +92,7 @@ Dans **Cœurs**, onglet **Règles**, **Exporter…** enregistre toutes tes règl
 - **Autre processeur :** « Tous », « Sans cœur 0 », « Sans SMT » et « Sans SMT ni cœur 0 » sont adaptés à celui du PC. Des cœurs choisis un par un ne peuvent pas l'être : la règle arrive suspendue, et tu choisis ses cœurs.
 - **Décochées d'office :** les règles qui demandent une décision, par exemple un jeu protégé ici mais présenté comme une simple appli dans le fichier.
 - **Refusées :** Windows, anticheats, launchers et fichiers mal formés. Un jeu connu reste toujours un jeu protégé.
-- **Verrou :** il suit la règle du jeu, et l'import l'annonce avec « avec verrou ».
+- **Verrou :** il suit la règle du jeu, et l'import l'annonce avec « avec verrou ». Pour un launcher autre que Steam, recrée le raccourci sur ce PC.
 - Le fichier contient le nom des programmes, leurs cœurs et l'emplacement des launchers choisis avec « Autre… ». Ton nom de session Windows en est retiré s'il apparaît dans cet emplacement.
 
 ## Mises à jour
@@ -108,7 +130,7 @@ gh attestation verify ProcessLight.exe --repo LoicMo43/ProcessLight
 - Dans Steam, ProcessLight ne modifie que les options de lancement des jeux qui ont une règle, et seulement quand Steam est fermé. Avant chaque modification, il copie le fichier dans `%APPDATA%\ProcessLight\sauvegarde-steam`.
 - Dans Windows, ProcessLight ne modifie que deux réglages : son démarrage avec Windows, avec le bouton de **Réglages**, et les threads courts, seulement quand tu cliques sur **Appliquer** ou **Remettre l'origine**, que tu utilises ses raccourcis ou que tu remets tout comme avant.
 - Un seul fichier du code ouvre d'autres programmes, `src\Affinity.cs`, et il refuse les jeux et anticheats connus.
-- Le verrou, si tu l'actives, démarre le jeu à la place de Steam et n'agit que sur lui-même. Il n'ouvre ni ne modifie le jeu ensuite.
+- Le verrou, si tu l'actives, démarre le jeu à la place de Steam, ou le launcher à la place de son raccourci habituel, et n'agit que sur lui-même. Il n'ouvre ni ne modifie le jeu ensuite. Pour un launcher, ProcessLight garde seulement le droit de lire la liste des programmes du groupe.
 - Un anticheat peut toujours voir que le jeu tourne sur moins de cœurs. Aucun éditeur d'anticheat ne garantit officiellement que c'est accepté.
 
 ### Comment un jeu est reconnu
@@ -134,9 +156,9 @@ Chaque programme réglé n'a qu'un statut, en haut de sa page : les threads **de
 | **Identique** (vert) | appli : constaté égal à demandé, relu sans cesse |
 | **Identique au lancement** (vert) | jeu protégé : il a reçu les cœurs demandés en démarrant. Il n'est pas relu pendant la partie. |
 | **En attente** (gris) | rien à comparer : programme fermé, ou jeu à relancer |
-| **Pas de preuve** (gris) | le launcher est réglé, mais son lien avec le jeu n'a pas été vu ; ou un autre programme que le fichier de lancement a démarré le jeu Steam |
+| **Pas de preuve** (gris) | le launcher est réglé, mais son lien avec le jeu ou son verrou n'a pas pu être vu ; ou un autre programme que le fichier de lancement a démarré le jeu Steam |
 | **Différent, Refusé, Suspendue, Sans effet, Bloqué** (rouge) | la règle n'est pas appliquée, avec la raison |
-| **Sans verrou** (rouge) | le jeu a démarré avec les cœurs demandés, mais sans le verrou que tu voulais, avec la raison |
+| **Sans verrou** (rouge) | le jeu ou son launcher a démarré sans le verrou que tu voulais, avec la raison si elle est connue |
 
 Un verdict rouge se voit aussi sans ouvrir la page du programme :
 
@@ -149,7 +171,7 @@ D'où vient le constat :
 |---|---|---|
 | Applis | leurs cœurs réels, relus dans Windows, processus par processus | toutes les 1 à 3 secondes |
 | Jeux Steam | les cœurs donnés au jeu, et si le verrou a pris, notés par le fichier qui le lance | à chaque lancement |
-| Jeux des autres launchers | les cœurs réels du launcher, puis ceux que le jeu a reçus de lui, notés quand on le voit démarrer | à chaque lancement |
+| Jeux des autres launchers | les cœurs réels du launcher, puis ceux que le jeu a reçus de lui, notés quand on le voit démarrer. Pour le verrou, la liste que Windows tient des programmes du groupe | à chaque lancement |
 
 - Si un autre outil, comme Process Lasso, remet d'autres cœurs, ProcessLight les corrige trois fois, puis affiche les cœurs réels en rouge.
 - Si le processeur change (SMT coupé dans le BIOS, par exemple), les règles sont suspendues au lieu de viser de mauvais cœurs.
@@ -157,7 +179,7 @@ D'où vient le constat :
 
 **Limites :**
 
-- ProcessLight n'ouvre pas les jeux protégés, donc il ne peut pas voir si un jeu change ses propres cœurs après son lancement. C'est pour ça qu'il écrit « pas relu pendant la partie ». Pour un jeu Steam, le verrou l'en empêche.
+- ProcessLight n'ouvre pas les jeux protégés, donc il ne peut pas voir si un jeu change ses propres cœurs après son lancement. C'est pour ça qu'il écrit « pas relu pendant la partie ». Le verrou, lui, empêche le jeu de le faire.
 - Pour un jeu Steam, il regarde quel programme l'a démarré. Si ce programme s'est fermé avant d'être vu, il ne reste que l'heure : le jeu doit s'être ouvert dans les trois minutes après le lancement noté.
 
 Et un réglage bien appliqué n'est pas forcément un gain : compare les FPS et les 0,1 % low avec et sans.
@@ -172,7 +194,7 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 | Fichier | Contenu |
 |---|---|
 | `regles.json` | tes règles |
-| `lancement\` | les fichiers que Steam appelle pour lancer un jeu avec ses cœurs, la trace du dernier lancement, et `ProcessLight.Verrou.exe` si une règle utilise le verrou |
+| `lancement\` | les fichiers que Steam ou un raccourci appelle pour lancer un jeu ou un launcher avec ses cœurs, la trace du dernier lancement, et `ProcessLight.Verrou.exe` si une règle utilise le verrou |
 | `sauvegarde-steam\` | les fichiers de Steam, copiés avant chaque modification |
 | `coeurs-origine.json` | les cœurs qu'avaient les programmes ouverts avant leur règle |
 | `threads-courts.json` | ton choix pour les threads courts, et les valeurs d'origine |
@@ -189,7 +211,7 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 3. Si Steam est ouvert, clique sur **Redémarrer Steam maintenant**, ou ferme-le quand tu veux : ProcessLight termine à ce moment-là, même s'il a été relancé entre-temps. D'ici là, tes jeux démarrent avec tous leurs cœurs.
 4. Quand plus rien ne dépend de lui, la page annonce « Tu peux supprimer ProcessLight » et donne les emplacements à supprimer.
 
-- Un jeu protégé déjà ouvert garde ses cœurs jusqu'à sa fermeture, car ProcessLight ne l'ouvre pas.
+- Un jeu protégé déjà ouvert garde ses cœurs jusqu'à sa fermeture, car ProcessLight ne l'ouvre pas. Un launcher verrouillé aussi, avec tout ce qu'il a ouvert, car un verrou ne se retire pas : la page te demande de le fermer.
 - ProcessLight ne sait pas modifier une ligne que tu as changée toi-même, ni un jeu que tu as ajouté à Steam à la main. La page les cite et explique quoi effacer.
 - Une étape refusée s'affiche en rouge avec la raison. ProcessLight la retente tout seul.
 - Si tu enregistres une règle ou que tu règles à nouveau les threads courts avant la fin, tu continues avec ProcessLight : il garde ce choix et le démarrage avec Windows.
@@ -223,6 +245,7 @@ Le script utilise le compilateur C# livré avec Windows (C# 5, .NET Framework 4.
 | `src\Originals.cs` | cœurs d'origine, gardés sur le disque |
 | `src\Rules.cs` | sauvegarde et fichiers de lancement |
 | `src\verrou\Verrou.cs` | le verrou, petit programme à part, rangé dans `ProcessLight.exe` |
+| `src\LockGroups.cs` | groupes où entrent les launchers verrouillés, et lecture de ce qu'ils contiennent |
 | `src\RuleFile.cs` | import et export, contrôle des fichiers reçus |
 | `src\Proof.cs` | compare demandé et constaté, seul endroit qui décide du verdict |
 | `src\Watch.cs` | un passage de surveillance, fenêtre ouverte ou fermée |

@@ -101,7 +101,7 @@ namespace ProcessLight
 
         private readonly ListBox list;
         private readonly TextBox search, steamLine;
-        private readonly TextBlock searchHint, listEmpty, dTitle, dExe, blockedText, coresCount, modeNote, launchWait, launcherText, launcherNote, status, steamState;
+        private readonly TextBlock searchHint, listEmpty, dTitle, dExe, blockedText, coresCount, modeNote, launchWait, launcherText, launcherNote, lockNote, status, steamState;
         private readonly ProofView proofView, shortProof;
         private readonly RadioButton tabRules, modeNormal, modeProtected, viaSteam, viaLauncher;
         private readonly CheckBox showAll, autoStart, coreLock;
@@ -209,6 +209,7 @@ namespace ProcessLight
             makeShortcut = Find<Button>("MakeShortcut");
             lockPane = Find<FrameworkElement>("LockPane");
             coreLock = Find<CheckBox>("CoreLock");
+            lockNote = Find<TextBlock>("LockNote");
             proofCard = Find<FrameworkElement>("ProofCard");
             proofView = new ProofView(this, "Proof");
             shortProof = new ProofView(this, "Short");
@@ -586,8 +587,8 @@ namespace ProcessLight
         }
 
         private bool ByLauncher { get { return pendingProtected && viaSteam.IsChecked != true; } }
-        /// <summary>Le verrou aurait un effet : un jeu lancé par Steam, et des cœurs à lui interdire.</summary>
-        private bool CanLock { get { return pendingProtected && !ByLauncher && pendingMask != topology.All; } }
+        /// <summary>Le verrou aurait un effet : un jeu lancé par Steam ou par un launcher que ProcessLight peut régler, et des cœurs à lui interdire.</summary>
+        private bool CanLock { get { return pendingProtected && pendingMask != topology.All && (!ByLauncher || new Rule { Protected = true, Launcher = pendingFamily, LauncherPath = pendingLauncher }.LauncherKey != null); } }
 
         private void SetMask(ulong mask)
         {
@@ -655,6 +656,7 @@ namespace ProcessLight
                 SetChecked(coreLock, pendingLock);
                 steamLine.Text = saved ? store.SteamLine(selected) : "";
                 openSteam.Visibility = Show(current.AppId > 0 && engine.Steam.IsReal && engine.Steam.Folder != null);
+                if (steam) lockNote.Text = "Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse jusqu'à sa fermeture, ainsi qu'à ce qu'il ouvre. Pas essayé avec FACEIT, EasyAntiCheat ni BattlEye.";
                 if (saved && steam) ShowSteamState(rule);
                 if (!steam) ShowLauncherState(rule);
             }
@@ -725,13 +727,20 @@ namespace ProcessLight
             bool dirty = Dirty(rule), refused = family != null && !family.Adjustable;
             LauncherStatus state = dirty || name == null || refused ? null : engine.LauncherOf(selected);
             useLauncher.Visibility = Show(state != null && state.State == LauncherState.UsedByOtherGame);
-            makeShortcut.Visibility = Show(state != null && state.State == LauncherState.Denied && !string.IsNullOrEmpty(pendingLauncher));
+            bool locks = !dirty && rule.Locks, held = state != null && state.Held != 0, taken = state != null && state.State == LauncherState.UsedByOtherGame;
+            if (held || locks) useLauncher.Visibility = Visibility.Collapsed; // un launcher verrouillé ne change plus, et un verrou ne se pose qu'à l'ouverture
+            makeShortcut.Visibility = Show(locks ? !held || taken : state != null && state.State == LauncherState.Denied && !string.IsNullOrEmpty(pendingLauncher));
+            string byShortcut = "ouvre-le avec le raccourci " + Proof.Quote(Shortcut.NameOf(current.Title));
+            lockNote.Text = "Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse. Il se pose sur " + name + ", et vaut donc pour tous les jeux lancés depuis " + name + " et pour tout ce qu'il ouvre, navigateur compris, jusqu'à la fermeture de chacun. Essayé seulement avec de faux launchers, et jamais avec FACEIT, EasyAntiCheat ni BattlEye.";
 
             // Ici, seulement la marche à suivre : le résultat est dans « Constaté ».
             if (refused) launcherText.Text = family.Id == "riot"
                 ? "ProcessLight ne touche pas au client Riot : son anticheat, Vanguard, surveille de trop près ce qui se passe autour."
                 : "Les jeux " + family.Name + " ne sont pas démarrés par leur launcher : ils ne peuvent pas hériter de ses cœurs.";
             else if (name == null) launcherText.Text = "D'où lances-tu ce jeu ?";
+            else if (dirty && CanLock && pendingLock) launcherText.Text = "Enregistre, puis crée le raccourci sur le Bureau : c'est lui qui ouvrira " + name + " avec le verrou.";
+            else if (held && taken) launcherText.Text = name + " est verrouillé " + (state.OtherGame == null ? "sur d'autres cœurs" : "pour " + state.OtherGame) + ". Ferme-le complètement, puis " + (locks ? byShortcut : "rouvre-le comme d'habitude") + ".";
+            else if (locks && !held) launcherText.Text = "Le verrou se pose à l'ouverture de " + name + ", et seulement avec le raccourci. Ferme complètement " + name + ", même près de l'horloge, puis " + byShortcut + ".";
             else if (dirty) launcherText.Text = "Enregistre : ProcessLight réglera " + name + " à ta place, et le jeu héritera de ses cœurs.";
             else if (state == null || state.State == LauncherState.Closed) launcherText.Text = "ProcessLight réglera " + name + " tout seul, dès qu'il s'ouvrira. Attends trois secondes avant de lancer le jeu.";
             else if (state.State == LauncherState.UsedByOtherGame) launcherText.Text = "Un launcher ne garde qu'un réglage à la fois. Change-le avant de lancer ce jeu :";
@@ -818,14 +827,21 @@ namespace ProcessLight
             else Say(link.HasWork ? "Règle supprimée. ProcessLight nettoiera Steam dès qu'il sera fermé." : "Règle supprimée.");
         }
 
-        private void PickLauncher()
+        /// <returns>Le fichier choisi, ou null si l'utilisateur a renoncé.</returns>
+        private string AskLauncher(string title)
         {
-            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choisir le launcher du jeu", Filter = "Programmes (*.exe)|*.exe", CheckFileExists = true };
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = title, Filter = "Programmes (*.exe)|*.exe", CheckFileExists = true };
             if (!string.IsNullOrEmpty(pendingLauncher) && Directory.Exists(Path.GetDirectoryName(pendingLauncher)))
                 dialog.InitialDirectory = Path.GetDirectoryName(pendingLauncher);
-            if (dialog.ShowDialog(Window) != true) return;
-            string exe = Path.GetFileName(dialog.FileName);
-            LauncherFamily family = Catalog.FamilyOf(exe, dialog.FileName);
+            return dialog.ShowDialog(Window) == true ? dialog.FileName : null;
+        }
+
+        private void PickLauncher()
+        {
+            string file = AskLauncher("Choisir le launcher du jeu");
+            if (file == null) return;
+            string exe = Path.GetFileName(file);
+            LauncherFamily family = Catalog.FamilyOf(exe, file);
             LauncherStatus state = engine.LauncherOf(selected);
             bool denied = state != null && state.State == LauncherState.Denied;
             if (!Rule.AcceptsLauncher(current.Exe, exe))
@@ -835,16 +851,22 @@ namespace ProcessLight
             }
             // Launcher déjà connu : pas besoin de son chemin, sauf s'il faut un raccourci.
             pendingFamily = family != null && !denied ? family.Id : null;
-            pendingLauncher = family != null && !denied ? null : dialog.FileName;
+            pendingLauncher = family != null && !denied ? null : file;
             statusOverride = null;
             RefreshDetail();
         }
+
         private void MakeShortcut()
         {
+            Rule rule = store.Get(selected);
+            // Un launcher de la liste n'a pas d'emplacement enregistré : s'il est fermé, c'est à l'utilisateur de le montrer.
+            string launcher = engine.LauncherFile(rule) ?? AskLauncher("Où est " + rule.LauncherName + " ?");
+            if (launcher == null) return;
             // Règle importée d'un autre PC, ou launcher déplacé : le raccourci ne mènerait nulle part.
-            if (!File.Exists(pendingLauncher)) { Say("Launcher introuvable ici : " + pendingLauncher + ". Choisis-le avec « Autre… ».", true); return; }
-            string link = Shortcut.Create(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), current.Title, store.LaunchFile(selected), pendingLauncher);
-            Say("Raccourci créé sur le Bureau : " + Path.GetFileNameWithoutExtension(link));
+            if (!File.Exists(launcher)) { Say("Launcher introuvable ici : " + launcher + ". Choisis-le avec « Autre… ».", true); return; }
+            if (!rule.Launches(new ProcInfo { Name = Path.GetFileName(launcher), Path = NtPath.Of(Path.GetDirectoryName(launcher)) + Path.GetFileName(launcher) })) { Say("Ce fichier n'est pas " + rule.LauncherName + ".", true); return; }
+            string link = Shortcut.Create(reset.Desktop, rule.Title, store.LaunchFile(selected), launcher);
+            Say("Raccourci créé sur le Bureau : " + Path.GetFileNameWithoutExtension(link) + ". Il ouvre " + launcher);
         }
 
         private void Guard(Action action) { Guard(action, Say); }

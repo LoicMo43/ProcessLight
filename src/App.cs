@@ -89,9 +89,16 @@ namespace ProcessLight
         }
     }
 
-    /// <summary>Raccourci qui ouvre un launcher hors Steam avec les cœurs de la règle.</summary>
+    /// <summary>Raccourci qui ouvre un launcher hors Steam avec les cœurs de la règle, et avec son verrou si elle en a un.</summary>
     public static class Shortcut
     {
+        /// <summary>Nom du raccourci de ce jeu sur le Bureau.</summary>
+        public static string NameOf(string title)
+        {
+            foreach (char c in Path.GetInvalidFileNameChars()) title = title.Replace(c, ' ');
+            return title + " (ProcessLight)";
+        }
+
         private static object Shell() { return Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); }
 
         /// <summary>Raccourcis de ce dossier qui passent par un fichier de lancement de ProcessLight, même renommés.</summary>
@@ -117,8 +124,7 @@ namespace ProcessLight
 
         public static string Create(string folder, string title, string launchFile, string launcher)
         {
-            foreach (char c in Path.GetInvalidFileNameChars()) title = title.Replace(c, ' ');
-            string link = Path.Combine(folder, title + " (ProcessLight).lnk");
+            string link = Path.Combine(folder, NameOf(title) + ".lnk");
             dynamic shell = Shell();
             try
             {

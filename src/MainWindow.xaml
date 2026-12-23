@@ -584,7 +584,7 @@
                     <CheckBox x:Name="CoreLock" Style="{StaticResource Switch}" AutomationProperties.Name="Verrouiller ces cœurs">
                       <TextBlock Text="Verrouiller ces cœurs" Foreground="{StaticResource Text}"/>
                     </CheckBox>
-                    <TextBlock Style="{StaticResource Note}" Margin="0,4,0,0" Text="Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse jusqu'à sa fermeture, ainsi qu'à ce qu'il ouvre. Pas essayé avec FACEIT, EasyAntiCheat ni BattlEye."/>
+                    <TextBlock x:Name="LockNote" Style="{StaticResource Note}" Margin="0,4,0,0"/>
                   </StackPanel>
                 </Border>
               </StackPanel>

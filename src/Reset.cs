@@ -66,7 +66,9 @@ namespace ProcessLight
         private readonly ShortThreads shortThreads;
         private readonly Hotkeys hotkeys;
         private readonly AutoStart startup;
-        private readonly string desktop, file;
+        /// <summary>Où ProcessLight crée ses raccourcis.</summary>
+        public readonly string Desktop;
+        private readonly string file;
         private readonly Func<DateTime> clock;
 
         private Request request;
@@ -89,7 +91,7 @@ namespace ProcessLight
             this.shortThreads = shortThreads;
             this.hotkeys = hotkeys;
             this.startup = startup;
-            this.desktop = desktop;
+            Desktop = desktop;
             this.clock = clock ?? (() => DateTime.UtcNow);
             store = watch.Store;
             engine = watch.Engine;
@@ -377,9 +379,9 @@ namespace ProcessLight
         /// <summary>Raccourcis qui passent par un fichier de lancement : sans ProcessLight, ils n'ouvriraient plus rien.</summary>
         private List<string> OurLinks()
         {
-            DateTime changed = Directory.GetLastWriteTimeUtc(desktop);
+            DateTime changed = Directory.GetLastWriteTimeUtc(Desktop);
             if (changed == linksSeen) return links;
-            links = Shortcut.Find(desktop, store.LaunchDirectory);
+            links = Shortcut.Find(Desktop, store.LaunchDirectory);
             linksSeen = changed;
             return links;
         }
