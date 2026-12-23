@@ -1884,7 +1884,11 @@ namespace ProcessLight.Tests
 
                 DoubleClick(s, "jeuv3.exe", launcher); WaitFor("launcherv3", 2);
                 for (int i = 0; i < 100 && (s.LastLaunch("jeuv3.exe") == null || s.LastLaunch("jeuv3.exe").When < open.StartTime); i++) Thread.Sleep(50); // noté juste après l'ouverture
-                if (longAgo) File.SetLastWriteTime(Path.ChangeExtension(s.LaunchFile("jeuv3.exe"), ".lance"), open.StartTime.AddSeconds(5.3));
+                if (longAgo)
+                {
+                    File.SetLastWriteTime(Path.ChangeExtension(s.LaunchFile("jeuv3.exe"), ".lance"), open.StartTime.AddSeconds(5.3));
+                    while (DateTime.Now < open.StartTime.AddSeconds(0.5)) Thread.Sleep(50); // sur une machine rapide, le jeu naîtrait avant le raccourci
+                }
                 proof = ProofNow(s, t, engine, "jeuv3.exe"); Equal(true, s.LastLaunch("jeuv3.exe").Locked); Equal(0UL, engine.LauncherOf("jeuv3.exe").Held); // le second est verrouillé, pas le premier
                 if (longAgo) { Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); True(proof.Next.Contains("launcherv3 était déjà ouvert quand tu as pris le raccourci") && proof.Next.Contains("Ferme complètement launcherv3"), proof.Sentence); }
                 else Equal(Verdict.Waiting, proof.Verdict);
