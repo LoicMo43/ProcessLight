@@ -11,6 +11,8 @@ namespace ProcessLight
     {
         /// <summary>Ce Windows connaît le réglage.</summary>
         bool Supported { get; }
+        /// <summary>Windows a refusé de lire ou d'annoncer le réglage : sa raison, ou null.</summary>
+        string Refusal { get; }
         /// <summary>Valeur que Windows annonce en vigueur, sur secteur ou sur batterie selon le moment ; null si rien n'a été annoncé.</summary>
         int? InForce { get; }
         DateTime AnnouncedAt { get; }
@@ -35,6 +37,7 @@ namespace ProcessLight
         private static Guid setting = new Guid("bae08b81-2d5e-4688-ad6a-13243356654b"); // SHORTSCHEDPOLICY
         private const uint DeviceNotifyCallback = 2;
         private const int ValueOffset = 20; // POWERBROADCAST_SETTING : GUID, taille, puis la valeur
+        private const int ErrorFileNotFound = 2;
         private static readonly TimeSpan Patience = TimeSpan.FromMilliseconds(500);
 
         private readonly object gate = new object();
@@ -45,6 +48,7 @@ namespace ProcessLight
 
         public event Action Announced;
         public bool Supported { get; private set; }
+        public string Refusal { get; private set; }
         public int? InForce { get { lock (gate) return inForce; } }
         public DateTime AnnouncedAt { get { lock (gate) return announcedAt; } }
 
@@ -56,11 +60,16 @@ namespace ProcessLight
                 Read(Active(), out ac, out dc);
                 Supported = true;
             }
-            catch (Win32Exception) { return; }
+            catch (Win32Exception e)
+            {
+                if (e.NativeErrorCode != ErrorFileNotFound) Refusal = e.Message; // sinon, ce Windows n'a pas ce réglage
+                return;
+            }
             callback = OnSetting;
             var subscriber = new Subscriber { Callback = callback };
-            // Windows donne la valeur en vigueur dès l'inscription, puis à chaque changement. S'il refuse, InForce reste vide et l'écran le dit.
-            PowerSettingRegisterNotification(ref setting, DeviceNotifyCallback, ref subscriber, out registration);
+            // Windows donne la valeur en vigueur dès l'inscription, puis à chaque changement.
+            uint error = PowerSettingRegisterNotification(ref setting, DeviceNotifyCallback, ref subscriber, out registration);
+            if (error != 0) Refusal = new Win32Exception((int)error).Message;
         }
 
         public void Dispose()

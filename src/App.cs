@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -15,40 +14,48 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyTitle("ProcessLight")]
 [assembly: AssemblyProduct("ProcessLight")]
 [assembly: AssemblyDescription("Affinité des cœurs par programme")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace ProcessLight
 {
-    /// <summary>Démarrage avec Windows, pour l'utilisateur en cours uniquement et sans droits administrateur.</summary>
-    public static class AutoStart
+    /// <summary>
+    /// Démarrage avec Windows, pour l'utilisateur en cours uniquement et sans droits administrateur.
+    /// Windows peut refuser : l'appelant montre alors sa raison.
+    /// </summary>
+    public sealed class AutoStart
     {
-        private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private static string Command { get { return "\"" + Assembly.GetExecutingAssembly().Location + "\" --fond"; } }
+        private const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private readonly string path, name, command;
 
-        public static bool Enabled
+        /// <param name="name">Une copie d'essai a le sien : elle ne remplace pas l'inscription habituelle.</param>
+        /// <param name="command">Ce que Windows ouvrira.</param>
+        public AutoStart(string name, string command, string path = Run) { this.name = name; this.command = command; this.path = path; }
+
+        /// <summary>Windows ouvre quelque chose sous ce nom, même si ProcessLight.exe a été déplacé depuis.</summary>
+        public bool Registered { get { return Command != null; } }
+
+        private object Command { get { using (RegistryKey key = Registry.CurrentUser.OpenSubKey(path)) return key == null ? null : key.GetValue(name); } }
+
+        public bool Enabled
         {
-            get
-            {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey))
-                    return key != null && string.Equals(key.GetValue("ProcessLight") as string, Command, StringComparison.OrdinalIgnoreCase);
-            }
+            get { return string.Equals(Command as string, command, StringComparison.OrdinalIgnoreCase); }
             set
             {
-                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey))
-                    if (value) key.SetValue("ProcessLight", Command); else key.DeleteValue("ProcessLight", false);
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(path))
+                    if (value) key.SetValue(name, command); else key.DeleteValue(name, false);
             }
         }
 
         /// <summary>Remplace l'inscription faite sous l'ancien nom, sinon Windows ouvrirait toujours l'ancienne version.</summary>
-        public static void TakeOver(string formerName)
+        public void TakeOver(string formerName)
         {
-            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey))
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(path))
             {
                 if (key.GetValue(formerName) == null) return;
+                Enabled = true; // d'abord la nouvelle : si Windows refuse, l'ancienne reste
                 key.DeleteValue(formerName, false);
             }
-            Enabled = true;
         }
     }
 
@@ -85,11 +92,34 @@ namespace ProcessLight
     /// <summary>Raccourci qui ouvre un launcher hors Steam avec les cœurs de la règle.</summary>
     public static class Shortcut
     {
+        private static object Shell() { return Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); }
+
+        /// <summary>Raccourcis de ce dossier qui passent par un fichier de lancement de ProcessLight, même renommés.</summary>
+        public static List<string> Find(string folder, string launchDirectory)
+        {
+            var found = new List<string>();
+            string[] links = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.lnk") : new string[0];
+            if (links.Length == 0) return found;
+            dynamic shell = Shell();
+            try
+            {
+                foreach (string link in links)
+                {
+                    string target;
+                    try { target = shell.CreateShortcut(link).TargetPath; }
+                    catch (COMException) { continue; } // abîmé : il n'ouvre déjà plus rien
+                    if (target != null && target.StartsWith(launchDirectory + "\\", StringComparison.OrdinalIgnoreCase)) found.Add(link);
+                }
+            }
+            finally { Marshal.FinalReleaseComObject(shell); }
+            return found;
+        }
+
         public static string Create(string folder, string title, string launchFile, string launcher)
         {
             foreach (char c in Path.GetInvalidFileNameChars()) title = title.Replace(c, ' ');
             string link = Path.Combine(folder, title + " (ProcessLight).lnk");
-            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            dynamic shell = Shell();
             try
             {
                 dynamic shortcut = shell.CreateShortcut(link);
@@ -112,45 +142,97 @@ namespace ProcessLight
         /// <summary>Entre l'ouverture du launcher et celle du jeu : certains launchers se ferment aussitôt.</summary>
         private static readonly TimeSpan WhenAwaiting = TimeSpan.FromSeconds(1);
 
+        /// <summary>Message quand il n'y a pas de fenêtre pour l'afficher ; remplacé dans les tests.</summary>
+        /// <returns>Vrai si l'utilisateur veut réessayer : le bouton n'est proposé que si on le demande.</returns>
+        public static Func<string, bool, bool> Tell = delegate(string text, bool retry)
+        {
+            return Forms.MessageBox.Show(text, "ProcessLight", retry ? Forms.MessageBoxButtons.RetryCancel : Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Warning) == Forms.DialogResult.Retry;
+        };
+
         [STAThread]
         public static int Main(string[] args)
         {
             // --fond : démarre près de l'horloge, sans fenêtre. --donnees <dossier> : range les règles ailleurs.
-            // --steam <dossier> : règle ce dossier Steam au lieu du vrai (essais). --maj <adresse> : cherche les mises à jour ailleurs que sur GitHub (essais).
+            // --steam <dossier> : règle ce dossier Steam, et ne regarde jamais le vrai (essais). --maj <adresse> : cherche les mises à jour ailleurs que sur GitHub (essais).
             bool background = Array.IndexOf(args, "--fond") >= 0;
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string dataDir = FolderArg(args, "--donnees") ?? Path.Combine(appData, "ProcessLight");
-            string steamDir = FolderArg(args, "--steam") ?? Steam.Folder;
+            string trial = FolderArg(args, "--steam");
+            Steam steam = trial == null ? Steam.Installed() : new Steam(trial);
             bool usual = Array.IndexOf(args, "--donnees") < 0;
+
+            var journal = new Journal(dataDir);
+            // Dernier recours : on ne peut pas continuer, mais on ne disparaît pas sans rien dire.
+            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+            {
+                Tell("ProcessLight doit se fermer. " + journal.Add("l'exécution", (Exception)e.ExceptionObject) + "\n\n"
+                    + (journal.WriteError == null ? "Les détails sont dans " + journal.File : "Le journal n'a pas pu être écrit : " + journal.WriteError), false);
+                Environment.Exit(1);
+            };
 
             if (usual && FormerName.IsRunning)
             {
-                if (!background) MessageBox.Show("L'ancienne version, Winlight, est encore ouverte.\n\nQuitte-la depuis son icône près de l'horloge, puis rouvre ProcessLight. Tes règles seront reprises.", "ProcessLight", MessageBoxButton.OK, MessageBoxImage.Information);
+                if (!background) Tell("L'ancienne version, Winlight, est encore ouverte.\n\nQuitte-la depuis son icône près de l'horloge, puis rouvre ProcessLight. Tes règles seront reprises.", false);
                 return 0;
             }
 
             Assembly self = Assembly.GetExecutingAssembly();
             var updater = new Updater(self.Location, self.GetName().Version, TextArg(args, "--maj") ?? Updater.GitHub);
+            string[] again = Array.FindAll(args, a => a != "--fond");
 
             // Une seule fenêtre par dossier de règles.
             string instance = usual ? "" : "." + dataDir.ToLowerInvariant().Replace('\\', '/');
+            Mutex mutex;
+            EventWaitHandle wake;
             bool first;
-            using (var mutex = new Mutex(true, @"Local\ProcessLight.Instance" + instance, out first))
-            using (var wake = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ProcessLight.Ouvrir" + instance))
+            try
+            {
+                mutex = new Mutex(true, @"Local\ProcessLight.Instance" + instance, out first);
+                wake = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ProcessLight.Ouvrir" + instance);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (!background) Tell("ProcessLight est déjà ouvert avec d'autres droits, par exemple en administrateur.\n\nQuitte-le depuis son icône près de l'horloge, puis rouvre-le.", false);
+                return 1;
+            }
+            using (mutex)
+            using (wake)
             {
                 if (!first) { if (!background) wake.Set(); return 0; }
+
+                Topology topology = Topology.Detect();
+                RuleStore store = null;
+                while (store == null)
+                {
+                    try
+                    {
+                        if (usual) FormerName.ImportRules(Path.Combine(appData, FormerName.Name), dataDir);
+                        store = new RuleStore(dataDir, topology);
+                    }
+                    catch (Exception e)
+                    {
+                        if (!Disk.Refused(e)) throw;
+                        if (!Tell("ProcessLight ne peut pas démarrer sans tes règles, et Windows refuse de les ouvrir.\n\n" + e.Message, true)) return 1;
+                    }
+                }
+                var autoStart = new AutoStart("ProcessLight" + instance, "\"" + self.Location + "\" --fond" + (again.Length == 0 ? "" : " " + Updater.CommandLine(again)));
                 if (usual)
                 {
-                    FormerName.ImportRules(Path.Combine(appData, FormerName.Name), dataDir);
-                    AutoStart.TakeOver(FormerName.Name);
+                    try { autoStart.TakeOver(FormerName.Name); }
+                    catch (Exception e)
+                    {
+                        if (!Disk.Refused(e)) throw;
+                        journal.Add("Le démarrage avec Windows n'a pas pu être repris de Winlight : " + e.Message);
+                    }
                 }
-                Run(dataDir, steamDir, background, wake, updater);
+                var link = new SteamLink(store, dataDir, steam);
+                Run(new Watch(store, new Engine(store, topology, steam, new OtherLibraries()), link, topology, journal), background, wake, updater, autoStart);
                 GC.KeepAlive(mutex);
             }
             if (updater.Installed)
             {
-                string refusal = updater.Restart(Array.FindAll(args, a => a != "--fond"));
-                if (refusal != null) MessageBox.Show("Windows a refusé d'ouvrir la nouvelle version : " + refusal + "\n\nL'ancienne a repris sa place.", "ProcessLight", MessageBoxButton.OK, MessageBoxImage.Warning);
+                string refusal = updater.Restart(again);
+                if (refusal != null) Tell(refusal, false);
             }
             return 0;
         }
@@ -167,17 +249,21 @@ namespace ProcessLight
             return folder == null ? null : Path.GetFullPath(folder);
         }
 
-        private static void Run(string dataDir, string steamDir, bool background, EventWaitHandle wake, Updater updater)
+        private static void Run(Watch watch, bool background, EventWaitHandle wake, Updater updater, AutoStart autoStart)
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            Topology topology = Topology.Detect();
-            var store = new RuleStore(dataDir, topology);
-            var engine = new Engine(store, topology);
-            var link = new SteamLink(store, dataDir, steamDir, Steam.IsRunning, id => Steam.NameOf(id) != null);
+            // Une erreur imprévue ne ferme pas ProcessLight : elle est notée, puis annoncée au passage suivant.
+            app.DispatcherUnhandledException += delegate(object sender, DispatcherUnhandledExceptionEventArgs e) { watch.Journal.Add("l'affichage", e.Exception); e.Handled = true; };
+            Forms.Application.SetUnhandledExceptionMode(Forms.UnhandledExceptionMode.CatchException);
+            Forms.Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) { watch.Journal.Add("l'affichage de l'icône", e.Exception); };
+            TaskScheduler.UnobservedTaskException += delegate(object sender, UnobservedTaskExceptionEventArgs e) { watch.Journal.Add("un travail de fond", e.Exception); e.SetObserved(); };
+
             var power = new WindowsPowerPlan();
-            var shortThreads = new ShortThreads(dataDir, power);
+            var shortThreads = new ShortThreads(watch.Store.DataDirectory, power);
+            if (shortThreads.RecoveredFrom != null) watch.Journal.Add("Les réglages des threads courts étaient illisibles : les valeurs d'origine notées sont perdues pour ProcessLight. Le fichier a été mis de côté ici : " + shortThreads.RecoveredFrom);
             var hotkeys = new Hotkeys(shortThreads);
-            var main = new MainWindow(store, engine, topology, link, shortThreads, hotkeys, updater);
+            var reset = new Reset(watch, shortThreads, hotkeys, autoStart, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            var main = new MainWindow(watch, shortThreads, hotkeys, updater, autoStart, reset);
             Window window = main.Window;
 
             Action open = delegate
@@ -187,35 +273,32 @@ namespace ProcessLight
                 window.Activate();
             };
             bool quitting = false;
+            Action quit = delegate { quitting = true; app.Shutdown(); };
             window.Closing += delegate(object sender, CancelEventArgs e) { if (!quitting) { e.Cancel = true; window.Hide(); } };
-            main.UpdateInstalled += delegate { quitting = true; app.Shutdown(); }; // Main ouvre ensuite la nouvelle version
+            main.UpdateInstalled += quit; // Main ouvre ensuite la nouvelle version
+            main.Quit += quit;
 
-            using (var icon = new Forms.NotifyIcon())
-            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("processlight.ico"))
+            using (var tray = new Tray(open, alert => { open(); main.Open(alert); }, () => updater.Available != null, delegate { open(); main.OpenUpdate(); }, quit))
             {
-                icon.Icon = new Icon(stream, Forms.SystemInformation.SmallIconSize);
-                icon.Text = "ProcessLight";
-                icon.MouseClick += delegate(object sender, Forms.MouseEventArgs e) { if (e.Button == Forms.MouseButtons.Left) open(); };
-                var menu = new Forms.ContextMenuStrip();
-                menu.Items.Add("Ouvrir ProcessLight", null, delegate { open(); });
-                Forms.ToolStripItem update = menu.Items.Add("Mise à jour disponible", null, delegate { open(); main.OpenUpdate(); });
-                menu.Opening += delegate { update.Visible = updater.Available != null; };
-                menu.Items.Add("Quitter", null, delegate { quitting = true; app.Shutdown(); });
-                icon.ContextMenuStrip = menu;
-                icon.Visible = true;
-
-                bool busy = false;
+                bool busy = false, first = true;
                 var timer = new DispatcherTimer(DispatcherPriority.Background);
                 Action refresh = async delegate
                 {
                     if (updater.Due(window.IsVisible)) main.CheckUpdate();
-                    timer.Interval = engine.AwaitingGame ? WhenAwaiting : window.IsVisible ? WhenVisible : WhenHidden;
-                    // Fenêtre fermée, ni appli ni launcher à régler et Steam déjà réglé : il n'y a rien à faire, on ne regarde même pas la liste.
-                    if (busy || (!window.IsVisible && !store.NeedsWatching && !link.HasWork)) return;
+                    timer.Interval = watch.Engine.AwaitingGame ? WhenAwaiting : window.IsVisible ? WhenVisible : WhenHidden;
+                    if (busy) return;
                     busy = true;
                     try
                     {
-                        List<ProgramEntry> latest = await Task.Run(() => { link.Sync(); return engine.Tick(); });
+                        bool visible = window.IsVisible;
+                        List<ProgramEntry> latest = await Task.Run(() => watch.Pass(visible));
+                        tray.Show(watch.Current, watch.News);
+                        bool finished = false;
+                        watch.Journal.Guard("le retour en arrière", delegate { finished = reset.Continue(); });
+                        // Demandé avant une fermeture de ProcessLight, ou terminé fenêtre fermée : l'état se voit dès qu'on ouvre la fenêtre.
+                        if ((first && reset.Asked) || (finished && !window.IsVisible)) main.OpenReset();
+                        first = false;
+                        if (finished && !main.ShowsReset) tray.Say("Tout est remis comme avant", "Tu peux supprimer ProcessLight. Clique ici pour voir comment.", delegate { open(); main.OpenReset(); });
                         if (window.IsVisible) main.Update(latest);
                     }
                     finally { busy = false; }
@@ -225,7 +308,7 @@ namespace ProcessLight
                 timer.Start();
 
                 RegisteredWaitHandle waiting = ThreadPool.RegisterWaitForSingleObject(wake, delegate { app.Dispatcher.BeginInvoke(open); }, null, Timeout.Infinite, false);
-                app.Exit += delegate { timer.Stop(); waiting.Unregister(null); hotkeys.Dispose(); power.Dispose(); icon.Visible = false; };
+                app.Exit += delegate { timer.Stop(); waiting.Unregister(null); hotkeys.Dispose(); power.Dispose(); };
 
                 if (!background) open();
                 refresh();

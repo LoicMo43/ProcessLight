@@ -122,6 +122,16 @@
       <Setter Property="TextAlignment" Value="Center"/>
       <Setter Property="Foreground" Value="{StaticResource Muted}"/>
     </Style>
+    <!-- Point rouge posé sur un bouton : quelque chose ne marche pas dans cette page. -->
+    <Style x:Key="RailDot" TargetType="Ellipse">
+      <Setter Property="Width" Value="9"/>
+      <Setter Property="Height" Value="9"/>
+      <Setter Property="Fill" Value="{StaticResource Bad}"/>
+      <Setter Property="HorizontalAlignment" Value="Right"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
+      <Setter Property="Margin" Value="0,10,30,0"/>
+      <Setter Property="IsHitTestVisible" Value="False"/>
+    </Style>
 
     <!-- Choix unique, sur toute la largeur : Tag porte le numéro. -->
     <Style x:Key="Choice" TargetType="RadioButton">
@@ -258,12 +268,15 @@
     <!-- Barre de gauche : une page par portée, un programme ou tout le PC -->
     <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="0,16,0,10">
       <DockPanel LastChildFill="False">
-        <RadioButton x:Name="NavCores" DockPanel.Dock="Top" Style="{StaticResource Rail}" GroupName="nav" IsChecked="True" Tag="&#xE950;" AutomationProperties.Name="Cœurs, par programme">
-          <StackPanel>
-            <TextBlock Text="Cœurs" Style="{StaticResource RailName}"/>
-            <TextBlock Text="par programme" Style="{StaticResource RailScope}"/>
-          </StackPanel>
-        </RadioButton>
+        <Grid DockPanel.Dock="Top">
+          <RadioButton x:Name="NavCores" Style="{StaticResource Rail}" GroupName="nav" IsChecked="True" Tag="&#xE950;" AutomationProperties.Name="Cœurs, par programme">
+            <StackPanel>
+              <TextBlock Text="Cœurs" Style="{StaticResource RailName}"/>
+              <TextBlock Text="par programme" Style="{StaticResource RailScope}"/>
+            </StackPanel>
+          </RadioButton>
+          <Ellipse x:Name="CoresAlert" Style="{StaticResource RailDot}" Visibility="Collapsed"/>
+        </Grid>
         <Grid DockPanel.Dock="Top">
           <RadioButton x:Name="NavShort" Style="{StaticResource Rail}" GroupName="nav" Tag="&#xE945;" AutomationProperties.Name="Threads courts, tout le PC">
             <StackPanel>
@@ -271,11 +284,14 @@
               <TextBlock Text="tout le PC" Style="{StaticResource RailScope}"/>
             </StackPanel>
           </RadioButton>
-          <Ellipse x:Name="ShortAlert" Width="9" Height="9" Fill="{StaticResource Bad}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,30,0" IsHitTestVisible="False" Visibility="Collapsed"/>
+          <Ellipse x:Name="ShortAlert" Style="{StaticResource RailDot}" Visibility="Collapsed"/>
         </Grid>
-        <RadioButton x:Name="NavSettings" DockPanel.Dock="Bottom" Style="{StaticResource Rail}" GroupName="nav" Tag="&#xE713;" AutomationProperties.Name="Réglages">
-          <TextBlock Text="Réglages" Style="{StaticResource RailName}"/>
-        </RadioButton>
+        <Grid DockPanel.Dock="Bottom">
+          <RadioButton x:Name="NavSettings" Style="{StaticResource Rail}" GroupName="nav" Tag="&#xE713;" AutomationProperties.Name="Réglages">
+            <TextBlock Text="Réglages" Style="{StaticResource RailName}"/>
+          </RadioButton>
+          <Ellipse x:Name="SettingsAlert" Style="{StaticResource RailDot}" Visibility="Collapsed"/>
+        </Grid>
         <RadioButton x:Name="NavUpdate" DockPanel.Dock="Bottom" Style="{StaticResource Rail}" GroupName="nav" Tag="&#xE896;" Background="{StaticResource Accent}" Foreground="{StaticResource OnAccent}" Visibility="Collapsed" AutomationProperties.Name="Mise à jour disponible">
           <TextBlock Style="{StaticResource RailName}" FontWeight="SemiBold">Mise à jour<LineBreak/>disponible</TextBlock>
         </RadioButton>
@@ -302,7 +318,10 @@
           <Border Margin="16,18,16,12" Background="#101114" CornerRadius="8" Padding="3">
             <UniformGrid Rows="1">
               <RadioButton x:Name="TabOpen" Style="{StaticResource Segment}" GroupName="tabs" IsChecked="True" Content="Ouverts"/>
-              <RadioButton x:Name="TabRules" Style="{StaticResource Segment}" GroupName="tabs" Content="Règles"/>
+              <Grid>
+                <RadioButton x:Name="TabRules" Style="{StaticResource Segment}" GroupName="tabs" Content="Règles"/>
+                <Ellipse x:Name="RulesAlert" Style="{StaticResource RailDot}" Width="7" Height="7" Margin="0,8,32,0" Visibility="Collapsed"/>
+              </Grid>
             </UniformGrid>
           </Border>
 
@@ -326,7 +345,7 @@
                 <Setter Property="Foreground" Value="{StaticResource Text}"/>
                 <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
                 <Setter Property="Cursor" Value="Hand"/>
-                <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+                <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}"/>
                 <Setter Property="Template">
                   <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
@@ -355,13 +374,22 @@
                   </Border>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="Sub" Text="{Binding Sub}" Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                    <DockPanel Margin="0,1,0,0">
+                      <Ellipse x:Name="ProblemDot" Width="8" Height="8" Fill="{StaticResource Bad}" Margin="0,1,6,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                      <TextBlock x:Name="ProblemWord" Text="{Binding Problem}" Foreground="{StaticResource Bad}" FontSize="12" FontWeight="SemiBold" Margin="0,0,8,0" Visibility="Collapsed"/>
+                      <TextBlock x:Name="Sub" Text="{Binding Sub}" Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
                   </StackPanel>
                   <TextBlock Grid.Column="2" Text="{Binding Cpu}" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="10,0,4,0"/>
                 </Grid>
                 <DataTemplate.Triggers>
                   <DataTrigger Binding="{Binding HasRule}" Value="True">
                     <Setter TargetName="Sub" Property="Foreground" Value="{StaticResource Accent}"/>
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding Failing}" Value="True">
+                    <Setter TargetName="Sub" Property="Foreground" Value="{StaticResource Muted}"/>
+                    <Setter TargetName="ProblemDot" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="ProblemWord" Property="Visibility" Value="Visible"/>
                   </DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate>
@@ -675,15 +703,37 @@
     </Grid>
 
     <!-- Réglages de ProcessLight lui-même -->
-    <ScrollViewer x:Name="SettingsPane" Grid.Column="1" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+    <Grid x:Name="SettingsPane" Grid.Column="1" Visibility="Collapsed">
+    <ScrollViewer x:Name="SettingsList" VerticalScrollBarVisibility="Auto" Focusable="False">
       <StackPanel Margin="32,28,28,14" MaxWidth="940">
         <TextBlock Text="Réglages" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
+        <Border x:Name="ProblemCard" Style="{StaticResource CardBox}" Visibility="Collapsed">
+          <StackPanel>
+            <StackPanel Orientation="Horizontal">
+              <Ellipse Width="9" Height="9" Fill="{StaticResource Bad}" Margin="0,2,10,0" VerticalAlignment="Center"/>
+              <TextBlock Text="Ce qui ne marche pas" Style="{StaticResource CardTitle}"/>
+            </StackPanel>
+            <ItemsControl x:Name="ProblemList" Focusable="False">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="13" LineHeight="19" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/></DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <StackPanel x:Name="JournalPane">
+              <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                <Button x:Name="OpenJournal" Content="Ouvrir le journal"/>
+                <Button x:Name="JournalSeen" Content="J'ai vu" Margin="8,0,0,0"/>
+              </StackPanel>
+              <TextBlock x:Name="JournalNote" Style="{StaticResource Note}" Foreground="{StaticResource Bad}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
         <Border Style="{StaticResource CardBox}">
           <StackPanel>
             <CheckBox x:Name="AutoStart" Style="{StaticResource Switch}" AutomationProperties.Name="Démarrer avec Windows, sans fenêtre">
               <TextBlock Text="Démarrer avec Windows, sans fenêtre" Style="{StaticResource CardTitle}" Foreground="{StaticResource Text}"/>
             </CheckBox>
             <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="ProcessLight se place près de l'horloge. Il doit y tourner pour régler les applis à leur ouverture, les launchers autres que Steam, et pour les raccourcis Alt+V et Alt+X."/>
+            <TextBlock x:Name="AutoStartProblem" Style="{StaticResource Note}" Foreground="{StaticResource Bad}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
           </StackPanel>
         </Border>
         <Border Style="{StaticResource CardBox}">
@@ -695,7 +745,95 @@
             </StackPanel>
           </DockPanel>
         </Border>
+        <Border Style="{StaticResource CardBox}">
+          <DockPanel>
+            <Button x:Name="OpenReset" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0"/>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="Revenir en arrière" Style="{StaticResource CardTitle}"/>
+              <TextBlock x:Name="ResetNote" Style="{StaticResource Note}" Margin="0,2,0,0"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
       </StackPanel>
     </ScrollViewer>
+
+    <!-- Tout remettre comme avant : ce qui va changer, puis ce qui est fait et ce qui reste -->
+    <Grid x:Name="ResetPane" Visibility="Collapsed">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <ScrollViewer x:Name="ResetScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="32,28,28,14" MaxWidth="940">
+          <TextBlock Text="Tout remettre comme avant" FontSize="24" FontWeight="SemiBold"/>
+          <TextBlock x:Name="ResetLead" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,2,0,20" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+
+          <!-- Une seule de ces trois cartes à la fois : la prochaine chose à faire -->
+          <Border x:Name="ResetExportCard" Style="{StaticResource CardBox}" Visibility="Collapsed">
+            <DockPanel>
+              <Button x:Name="ResetExport" DockPanel.Dock="Right" Content="Exporter mes règles…" VerticalAlignment="Center" Margin="16,0,0,0"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Garder une copie de tes règles" Style="{StaticResource CardTitle}"/>
+                <TextBlock x:Name="ResetExportNote" Style="{StaticResource Note}" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border x:Name="ResetSteamCard" Style="{StaticResource CardBox}" Visibility="Collapsed">
+            <DockPanel>
+              <Button x:Name="ResetSteam" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Redémarrer Steam maintenant" VerticalAlignment="Center" Margin="16,0,0,0"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Steam est encore ouvert" Style="{StaticResource CardTitle}"/>
+                <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Redémarre-le pour finir tout de suite, ou ferme-le quand tu veux."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border x:Name="ResetDoneCard" Style="{StaticResource CardBox}" Visibility="Collapsed">
+            <DockPanel>
+              <Button x:Name="ResetQuit" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Quitter ProcessLight" VerticalAlignment="Center" Margin="16,0,0,0"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Tu peux supprimer ProcessLight" Style="{StaticResource CardTitle}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="ResetDoneText" Style="{StaticResource Note}" Margin="0,2,0,0"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
+          <Border Style="{StaticResource CardBox}" Padding="20,4">
+            <ItemsControl x:Name="ResetList" Focusable="False">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border x:Name="Line" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,14">
+                    <DockPanel>
+                      <TextBlock x:Name="Word" DockPanel.Dock="Right" Text="{Binding Word}" FontWeight="SemiBold" Margin="16,0,0,0" AutomationProperties.LiveSetting="Polite"/>
+                      <StackPanel>
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="What" Text="{Binding Text}" Style="{StaticResource Note}" Margin="0,2,0,0"/>
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+                  <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding RelativeSource={RelativeSource PreviousData}}" Value="{x:Null}"><Setter TargetName="Line" Property="BorderThickness" Value="0"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Text}" Value=""><Setter TargetName="What" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Word}" Value="Rien à changer"><Setter TargetName="Word" Property="Foreground" Value="{StaticResource Muted}"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Word}" Value="Reste"><Setter TargetName="Word" Property="Foreground" Value="{StaticResource Accent}"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Word}" Value="Bloqué"><Setter TargetName="Word" Property="Foreground" Value="{StaticResource Bad}"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Word}" Value="Perdu"><Setter TargetName="Word" Property="Foreground" Value="{StaticResource Bad}"/></DataTrigger>
+                  </DataTemplate.Triggers>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+      <Border Grid.Row="1" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,14">
+        <DockPanel Margin="32,0,28,0" MaxWidth="940">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button x:Name="ResetBack" Margin="0,0,8,0"/>
+            <Button x:Name="ResetConfirm" Style="{StaticResource Primary}" Content="Tout remettre comme avant"/>
+          </StackPanel>
+          <TextBlock x:Name="ResetStatus" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="13" Margin="0,0,16,0" AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
+      </Border>
+    </Grid>
+    </Grid>
   </Grid>
 </Window>

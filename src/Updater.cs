@@ -161,19 +161,28 @@ namespace ProcessLight
         }
 
         /// <summary>Ouvre la nouvelle version. À appeler une fois la fenêtre fermée et la place d'instance unique rendue.</summary>
-        /// <returns>null, ou la raison du refus de Windows : l'ancienne version a alors repris sa place et s'est rouverte.</returns>
+        /// <returns>null, ou ce qu'il faut dire à l'utilisateur : Windows a refusé, et l'ancienne version a repris sa place si elle a pu.</returns>
         public string Restart(IEnumerable<string> args)
         {
-            string line = string.Join(" ", args.Select(a => "\"" + (a.EndsWith("\\") ? a + "\\" : a) + "\""));
+            string line = CommandLine(args), refusal;
             try { Open(line); return null; }
-            catch (Win32Exception e)
+            catch (Win32Exception e) { refusal = "Windows a refusé d'ouvrir la nouvelle version : " + e.Message + "\n\n"; }
+            try
             {
                 File.Delete(program);
                 File.Move(Former, program);
                 Open(line);
-                return e.Message;
+                return refusal + "L'ancienne a repris sa place.";
+            }
+            catch (Exception e)
+            {
+                if (!Disk.Refused(e) && !(e is Win32Exception)) throw;
+                return refusal + "L'ancienne n'a pas pu se rouvrir : " + e.Message + "\n\nElle est ici : " + (File.Exists(Former) ? Former : program);
             }
         }
+
+        /// <summary>Met ces arguments entre guillemets, comme Windows les attend.</summary>
+        public static string CommandLine(IEnumerable<string> args) { return string.Join(" ", args.Select(a => "\"" + (a.EndsWith("\\") ? a + "\\" : a) + "\"")); }
 
         private void Open(string args)
         {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 
@@ -77,6 +78,15 @@ namespace ProcessLight
             if (parts.Count < 2) return string.Concat(parts);
             return string.Join(", ", parts.Take(parts.Count - 1)) + " et " + parts[parts.Count - 1];
         }
+
+        /// <summary>Un masque tel qu'il est rangé dans les fichiers ; 0 si le texte n'en est pas un.</summary>
+        public static ulong FromHex(string text)
+        {
+            ulong mask;
+            return ulong.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out mask) ? mask : 0;
+        }
+
+        public static string Hex(ulong mask) { return mask.ToString("X", CultureInfo.InvariantCulture); }
 
         public static ulong LowestBit(ulong v) { return v & (~v + 1); }
         public static int CountBits(ulong v) { int n = 0; while (v != 0) { v &= v - 1; n++; } return n; }

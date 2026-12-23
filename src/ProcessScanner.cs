@@ -17,6 +17,14 @@ namespace ProcessLight
         public ProcInfo Parent;
         /// <summary>Ce parent est encore ouvert.</summary>
         public bool ParentOpen;
+        /// <summary>Où se trouve son fichier (ProcessScanner.PathOf), ou null si Windows ne l'a pas dit.</summary>
+        public string Path;
+        /// <summary>Dossier de jeux où il est rangé, ou null (GameFolders.Find).</summary>
+        public GamePlace Place;
+        /// <summary>Son classement au dernier passage (Engine.Describe).</summary>
+        public Kind Kind;
+        /// <summary>Protégé seulement à cause de son dossier.</summary>
+        public bool ByPlace;
     }
 
     /// <summary>
@@ -78,6 +86,36 @@ namespace ProcessLight
         }
 
         /// <summary>
+        /// Demande à Windows où se trouve le fichier d'un programme ouvert, sans ouvrir ni ce programme, ni ce fichier.
+        /// </summary>
+        /// <returns>Un chemin comme \Device\HarddiskVolume3\Jeux\jeu.exe, ou null si Windows ne le donne pas.</returns>
+        public static string PathOf(ProcInfo p)
+        {
+            const int SystemProcessIdInformation = 88, Size = 24, MaxBytes = 65534;
+            IntPtr request = Marshal.AllocHGlobal(Size), text = IntPtr.Zero;
+            try
+            {
+                for (int bytes = 512; ; bytes = MaxBytes) // presque tous les chemins tiennent dans le premier essai
+                {
+                    Marshal.FreeHGlobal(text);
+                    text = IntPtr.Zero;
+                    text = Marshal.AllocHGlobal(bytes);
+                    Marshal.WriteInt64(request, 0, p.Pid);
+                    Marshal.WriteInt64(request, 8, (long)bytes << 16); // longueur 0, place disponible
+                    Marshal.WriteIntPtr(request, 16, text);
+                    int needed, status = NtQuerySystemInformation(SystemProcessIdInformation, request, Size, out needed);
+                    if (status == StatusInfoLengthMismatch && bytes < MaxBytes) continue;
+                    // Windows remet parfois ce pointeur à zéro : c'est « text » qu'il faut libérer, pas ce qu'on relit ici.
+                    if (status != 0 || Marshal.ReadIntPtr(request, 16) == IntPtr.Zero) return null;
+                    string path = Marshal.PtrToStringUni(text, Math.Min(bytes, (ushort)Marshal.ReadInt16(request, 8)) / 2);
+                    // Un autre nom : ce programme s'est fermé et son numéro a déjà resservi.
+                    return path.EndsWith("\\" + p.Name, StringComparison.OrdinalIgnoreCase) ? path : null;
+                }
+            }
+            finally { Marshal.FreeHGlobal(text); Marshal.FreeHGlobal(request); }
+        }
+
+        /// <summary>
         /// Relie chaque programme à celui qui l'a démarré. Un parent vu au passage précédent puis fermé est retenu
         /// tant que ses enfants tournent : un jeu reste un jeu quand son launcher se ferme.
         /// </summary>
@@ -87,6 +125,7 @@ namespace ProcessLight
             foreach (ProcInfo p in now)
             {
                 ProcInfo found;
+                if (past.TryGetValue(p.Pid, out found) && found.CreateTime == p.CreateTime) p.Path = found.Path;
                 // Un parent plus récent que l'enfant est un numéro de processus réutilisé, pas un vrai parent.
                 p.ParentOpen = open.TryGetValue(p.ParentPid, out found) && found.CreateTime <= p.CreateTime;
                 if (p.ParentOpen) p.Parent = found;

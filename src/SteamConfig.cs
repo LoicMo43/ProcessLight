@@ -170,44 +170,93 @@ namespace ProcessLight
         Manual,
         /// <summary>Sera réglé dès que Steam sera fermé.</summary>
         Waiting,
-        Ready
+        Ready,
+        /// <summary>Le fichier de Steam n'a pas pu être lu ou écrit : SteamLink.LastError dit pourquoi.</summary>
+        Failed
     }
 
     /// <summary>Garde les options de lancement Steam en accord avec les règles, uniquement quand Steam est fermé.</summary>
     public sealed class SteamLink
     {
         private const int BackupsPerAccount = 5;
+        /// <summary>Après un échec, on réessaie même si rien n'a changé dans les fichiers : la cause a pu disparaître.</summary>
+        private static readonly TimeSpan RereadDelay = TimeSpan.FromSeconds(2), RewriteDelay = TimeSpan.FromSeconds(30);
         private readonly object gate = new object();
         private readonly RuleStore store;
-        private readonly string steamRoot, backupDir;
+        private readonly string backupDir;
+        private readonly Func<string> findSteam;
+        private string steamRoot;
         private readonly Func<bool> steamRunning;
         private readonly Func<int, bool> steamKnows;
 
         private string cacheKey, failedKey;
+        private string readError, writeError;
+        /// <summary>Le compte utilisé en dernier est illisible : on ne peut rien dire des règles.</summary>
+        private bool blind;
+        private DateTime rereadAt, rewriteAt;
         private Dictionary<string, Dictionary<int, string>> work = new Dictionary<string, Dictionary<int, string>>();
         private Dictionary<string, SteamLinkState> states = new Dictionary<string, SteamLinkState>();
+        private HashSet<int> callers = new HashSet<int>(), stuck = new HashSet<int>();
 
-        /// <summary>Dernier problème rencontré, à montrer à l'utilisateur ; null si tout va bien.</summary>
-        public string LastError { get; private set; }
+        /// <summary>Pourquoi un fichier de Steam ne peut pas être lu ou écrit en ce moment, à montrer à l'utilisateur ; null si tout va bien.</summary>
+        public string LastError { get { lock (gate) return writeError ?? readError; } }
 
-        public SteamLink(RuleStore store, string dataDir, string steamRoot, Func<bool> steamRunning, Func<int, bool> steamKnows)
+        /// <param name="steam">Son dossier est redemandé à chaque passage : Windows a pu refuser de le donner au démarrage.</param>
+        public SteamLink(RuleStore store, string dataDir, Steam steam) : this(store, dataDir, () => steam.Folder, steam.IsRunning, id => steam.NameOf(id) != null) { }
+
+        public SteamLink(RuleStore store, string dataDir, string steamRoot, Func<bool> steamRunning, Func<int, bool> steamKnows) : this(store, dataDir, () => steamRoot, steamRunning, steamKnows) { }
+
+        private SteamLink(RuleStore store, string dataDir, Func<string> findSteam, Func<bool> steamRunning, Func<int, bool> steamKnows)
         {
             this.store = store;
-            this.steamRoot = steamRoot;
+            this.findSteam = findSteam;
             this.steamRunning = steamRunning;
             this.steamKnows = steamKnows;
             backupDir = Path.Combine(dataDir, "sauvegarde-steam");
         }
 
-        public bool HasWork { get { lock (gate) { Plan(); return work.Count > 0; } } }
+        public bool HasWork { get { lock (gate) { Plan(false); return work.Count > 0; } } }
+        public bool SteamOpen { get { return steamRunning(); } }
+        /// <summary>Jeux dont les options de lancement appellent ProcessLight en ce moment, d'après les fichiers de Steam.</summary>
+        public List<int> Callers { get { lock (gate) { Plan(false); return callers.ToList(); } } }
+        /// <summary>Parmi eux, ceux dont la ligne a été écrite autrement : ProcessLight ne sait pas la retirer.</summary>
+        public List<int> Stuck { get { lock (gate) { Plan(false); return stuck.ToList(); } } }
+
+        /// <summary>Jeux ajoutés à la main dans Steam et qui appellent ProcessLight. Il sait les trouver, pas les modifier.</summary>
+        /// <param name="refusal">Pourquoi un fichier n'a pas pu être lu, ou null.</param>
+        public List<string> AddedByHand(out string refusal)
+        {
+            refusal = null;
+            var names = new List<string>();
+            try
+            {
+                List<FileInfo> accounts;
+                lock (gate) accounts = Accounts();
+                foreach (string path in accounts.Select(a => Path.Combine(a.DirectoryName, "shortcuts.vdf")).Where(File.Exists))
+                {
+                    // Fichier binaire : un octet 1, la clé, un zéro, le texte, un zéro. Le nom de chaque jeu vient avant son programme et ses options.
+                    foreach (Match m in Regex.Matches(Disk.Read(path), "\u0001AppName\0([^\0]*)\0(.*?)(?=\u0001AppName\0|\\z)", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+                        if (CallsUs(m.Groups[2].Value)) names.Add(m.Groups[1].Value);
+                }
+            }
+            catch (Exception e)
+            {
+                if (!Foreseen(e)) throw;
+                refusal = e.Message;
+            }
+            return names;
+        }
 
         public SteamLinkState StateOf(Rule rule)
         {
             lock (gate)
             {
-                Plan();
+                Plan(false);
+                if (rule == null || !Wanted(rule)) return SteamLinkState.Manual;
+                if (blind) return SteamLinkState.Failed;
                 SteamLinkState state;
-                return rule != null && Wanted(rule) && states.TryGetValue(rule.Exe, out state) ? state : SteamLinkState.Manual;
+                if (!states.TryGetValue(rule.Exe, out state)) return SteamLinkState.Manual;
+                return state == SteamLinkState.Waiting && writeError != null ? SteamLinkState.Failed : state;
             }
         }
 
@@ -217,50 +266,75 @@ namespace ProcessLight
         {
             lock (gate)
             {
-                Plan();
-                if (work.Count == 0) return true;
-                if (cacheKey == failedKey || steamRunning()) return false; // après un échec, on attend qu'un fichier ou une règle change
+                Plan(true);
+                if (work.Count == 0) { writeError = null; return readError == null; }
+                if ((cacheKey == failedKey && DateTime.UtcNow < rewriteAt) || steamRunning()) return false;
                 try
                 {
                     foreach (var file in work)
                     {
-                        string text = File.ReadAllText(file.Key, Encoding.UTF8);
-                        string updated = new SteamConfigText(text).With(file.Value);
+                        string updated = new SteamConfigText(Disk.Read(file.Key)).With(file.Value);
                         Backup(file.Key);
-                        RuleStore.WriteAtomic(file.Key, updated, new UTF8Encoding(false));
+                        Disk.Write(file.Key, updated);
                     }
-                    LastError = null;
+                    writeError = null;
                 }
                 catch (Exception e)
                 {
-                    if (!(e is IOException || e is UnauthorizedAccessException || e is FormatException)) throw;
-                    LastError = e.Message;
+                    if (!Foreseen(e)) throw;
+                    writeError = e.Message;
                     failedKey = cacheKey;
+                    rewriteAt = DateTime.UtcNow + RewriteDelay;
                     return false;
                 }
                 cacheKey = null;
-                Plan();
-                return work.Count == 0;
+                Plan(true);
+                return work.Count == 0 && readError == null;
             }
         }
+
+        /// <summary>Fichier de Steam absent, verrouillé, interdit ou abîmé.</summary>
+        private static bool Foreseen(Exception e) { return Disk.Refused(e) || e is FormatException; }
 
         private static bool Wanted(Rule rule) { return rule.UsesSteam && rule.AppId > 0; }
 
         /// <summary>Compare les fichiers de Steam aux règles. Ne relit que si quelque chose a changé.</summary>
-        private void Plan()
+        /// <param name="retry">Relire aussi, de temps en temps, un fichier qui n'a pas pu l'être.</param>
+        private void Plan(bool retry)
         {
-            List<FileInfo> files = Accounts();
-            string key = store.Revision + "|" + string.Join("|", files.Select(f => f.FullName + f.LastWriteTimeUtc.Ticks + ":" + f.Length));
-            if (key == cacheKey) return;
+            List<FileInfo> files;
+            string key;
+            try
+            {
+                files = Accounts();
+                key = store.Revision + "|" + string.Join("|", files.Select(f => f.FullName + f.LastWriteTimeUtc.Ticks + ":" + f.Length));
+            }
+            catch (Exception e)
+            {
+                if (!Foreseen(e)) throw;
+                readError = e.Message;
+                blind = true;
+                cacheKey = null;
+                return;
+            }
+            if (key == cacheKey && !(retry && readError != null && DateTime.UtcNow >= rereadAt)) return;
 
+            readError = null;
+            blind = false;
+            rereadAt = DateTime.MaxValue;
             var newWork = new Dictionary<string, Dictionary<int, string>>();
             var newStates = new Dictionary<string, SteamLinkState>(StringComparer.OrdinalIgnoreCase);
             var configs = new List<KeyValuePair<string, SteamConfigText>>();
             foreach (FileInfo f in files)
             {
-                try { configs.Add(new KeyValuePair<string, SteamConfigText>(f.FullName, new SteamConfigText(File.ReadAllText(f.FullName, Encoding.UTF8)))); }
-                catch (FormatException e) { LastError = e.Message; }
-                catch (IOException) { return; } // Steam est en train d'écrire : on réessaiera
+                try { configs.Add(new KeyValuePair<string, SteamConfigText>(f.FullName, new SteamConfigText(Disk.Read(f.FullName)))); }
+                catch (Exception e)
+                {
+                    if (!Foreseen(e)) throw;
+                    readError = readError ?? e.Message;
+                    blind |= f == files[0];
+                    if (!(e is FormatException)) rereadAt = DateTime.UtcNow + RereadDelay; // abîmé, il le restera tant que Steam ne l'a pas réécrit
+                }
             }
 
             // Un jeu Steam n'a qu'une ligne de lancement : une seule règle peut l'utiliser.
@@ -269,7 +343,7 @@ namespace ProcessLight
             {
                 // Tous les comptes qui ont déjà ce jeu ; sinon le compte utilisé en dernier.
                 var targets = configs.Where(c => c.Value.Has(rule.AppId)).ToList();
-                if (targets.Count == 0 && steamKnows(rule.AppId)) targets = configs.Take(1).ToList();
+                if (targets.Count == 0 && !blind && steamKnows(rule.AppId)) targets = configs.Take(1).ToList();
                 if (targets.Count == 0) continue;
                 SteamLinkState state = SteamLinkState.Ready;
                 foreach (var target in targets)
@@ -285,16 +359,25 @@ namespace ProcessLight
 
             // Règle supprimée : on retire notre ligne et on laisse les autres options.
             var keep = new HashSet<int>(wanted.Select(r => r.AppId));
+            callers = new HashSet<int>();
+            stuck = new HashSet<int>();
             foreach (var config in configs)
                 foreach (int id in config.Value.AppIds)
-                    if (!keep.Contains(id) && (Calls(config.Value.Get(id), store.LaunchDirectory) || Calls(config.Value.Get(id), "\\" + FormerName.Name + "\\lancement")))
-                        Add(newWork, config.Key, id, LaunchOptions.Remove(config.Value.Get(id)));
+                {
+                    string now = config.Value.Get(id), then = LaunchOptions.Remove(now);
+                    if (!CallsUs(now)) continue;
+                    callers.Add(id);
+                    if (CallsUs(then)) stuck.Add(id);
+                    if (!keep.Contains(id) && then != now) Add(newWork, config.Key, id, then);
+                }
 
             work = newWork;
             states = newStates;
             cacheKey = key;
         }
 
+        /// <summary>Ce texte appelle un fichier de lancement de ProcessLight, ou de Winlight.</summary>
+        private bool CallsUs(string options) { return Calls(options, store.LaunchDirectory) || Calls(options, "\\" + FormerName.Name + "\\lancement"); }
         private static bool Calls(string options, string launchDir) { return options.IndexOf(launchDir + "\\", StringComparison.OrdinalIgnoreCase) >= 0; }
 
         private static void Add(Dictionary<string, Dictionary<int, string>> work, string file, int appId, string value)
@@ -306,6 +389,9 @@ namespace ProcessLight
 
         private List<FileInfo> Accounts()
         {
+            // Aucune règle ne passe ni n'est passée par Steam : ses fichiers ne regardent pas ProcessLight.
+            if (!store.All().Any(Wanted) && !Directory.EnumerateFiles(store.LaunchDirectory, "*.cmd").Any()) return new List<FileInfo>();
+            steamRoot = findSteam() ?? steamRoot;
             string users = steamRoot == null ? null : Path.Combine(steamRoot, "userdata");
             if (users == null || !Directory.Exists(users)) return new List<FileInfo>();
             return new DirectoryInfo(users).GetDirectories()

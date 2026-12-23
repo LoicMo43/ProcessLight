@@ -29,17 +29,18 @@ namespace ProcessLight
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessAffinityMask(IntPtr handle, out UIntPtr mask, out UIntPtr system);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(IntPtr handle, out long created, out long exited, out long kernel, out long user);
 
-        public static bool Allowed(string exe, Kind kind)
+        /// <param name="path">Chemin de ce programme, ou null s'il est inconnu.</param>
+        public static bool Allowed(string exe, Kind kind, string path = null)
         {
             if (Catalog.IsUntouchable(exe) || Catalog.FindGame(exe) != null) return false;
-            LauncherFamily family = Catalog.FamilyOf(exe);
-            return family != null ? kind == Kind.Launcher && family.Adjustable : kind == Kind.Normal && !Catalog.IsLauncher(exe);
+            LauncherFamily family = Catalog.FamilyOf(exe, path);
+            return family != null ? kind == Kind.Launcher && family.Adjustable : kind == Kind.Normal && !Catalog.IsLauncher(exe, path);
         }
 
         public static ApplyResult Apply(ProcInfo process, Kind kind, ulong mask, out ulong previous)
         {
             previous = 0;
-            if (!Allowed(process.Name, kind))
+            if (!Allowed(process.Name, kind, process.Path))
                 throw new InvalidOperationException("ProcessLight ne modifie jamais ce programme : " + process.Name);
 
             IntPtr handle = OpenProcess(ProcessSetInformation | ProcessQueryLimitedInformation, false, process.Pid);
@@ -65,7 +66,7 @@ namespace ProcessLight
         public static ApplyResult Read(ProcInfo process, Kind kind, out ulong mask)
         {
             mask = 0;
-            if (!Allowed(process.Name, kind)) throw new InvalidOperationException("ProcessLight n'ouvre jamais ce programme : " + process.Name);
+            if (!Allowed(process.Name, kind, process.Path)) throw new InvalidOperationException("ProcessLight n'ouvre jamais ce programme : " + process.Name);
             IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, process.Pid);
             if (handle == IntPtr.Zero) return Marshal.GetLastWin32Error() == ErrorInvalidParameter ? ApplyResult.Gone : ApplyResult.Denied;
             try

@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Web.Script.Serialization;
 
 namespace ProcessLight
@@ -64,16 +64,34 @@ namespace ProcessLight
         public event Action Changed;
         /// <summary>Renseigné si le fichier de réglages était illisible et a été mis de côté.</summary>
         public string RecoveredFrom { get; private set; }
+        /// <summary>Pourquoi le fichier de réglages n'a pas pu être ouvert, ou null. Il contient les valeurs d'origine : on ne l'écrase pas.</summary>
+        public string FileRefusal { get; private set; }
 
         public ShortThreads(string dataDir, IPowerPlan power)
         {
             this.power = power;
             file = Path.Combine(dataDir, "threads-courts.json");
-            Load();
+            try { Load(); }
+            catch (Exception e)
+            {
+                if (!Disk.Refused(e)) throw;
+                FileRefusal = e.Message;
+                saved.Originals = new List<Backup>();
+            }
             power.Announced += Raise;
         }
 
         public bool Supported { get { return power.Supported; } }
+        /// <summary>Pourquoi Windows ne donne pas ce réglage qu'il connaît pourtant, ou null.</summary>
+        public string Refusal
+        {
+            get
+            {
+                if (power.Refusal != null) return power.Refusal;
+                try { power.Active(); return null; }
+                catch (Win32Exception e) { return e.Message; }
+            }
+        }
         public int? InForce { get { return power.InForce; } }
         public DateTime AnnouncedAt { get { return power.AnnouncedAt; } }
         public int? Asked { get { return saved.Asked; } }
@@ -81,15 +99,26 @@ namespace ProcessLight
         /// <summary>Mode dans lequel le choix a été fait, s'il n'est plus actif ; sinon null.</summary>
         public string FormerPlanName { get { return saved.Asked.HasValue && !SamePlan(saved.Plan, power.Active()) ? NameOfPlan(new Guid(saved.Plan)) : null; } }
         public bool CanRestore { get { return saved.Originals.Count > 0; } }
+        /// <summary>Ce que Restore va remettre : le nom de chaque mode d'alimentation, et ses valeurs d'origine.</summary>
+        public List<KeyValuePair<string, string>> ToRestore
+        {
+            get
+            {
+                return saved.Originals.Select(b => new KeyValuePair<string, string>(power.NameOf(new Guid(b.Plan)), b.Text)).Where(o => o.Key != null).ToList();
+            }
+        }
+        /// <summary>Des valeurs d'origine ont été perdues, cette fois-ci ou avant : leur fichier était illisible et a été mis de côté.</summary>
+        public bool Lost { get { return RecoveredFrom != null || Directory.EnumerateFiles(Path.GetDirectoryName(file), Path.GetFileName(file) + ".*.illisible").Any(); } }
         /// <summary>Valeurs d'origine du mode actif, ou null si ProcessLight n'y a pas touché.</summary>
         public Backup Original { get { Guid active = power.Active(); return saved.Originals.FirstOrDefault(b => SamePlan(b.Plan, active)); } }
 
         /// <summary>Raccourcis clavier voulus par l'utilisateur, au prochain démarrage compris.</summary>
-        public bool WantsHotkeys { get { return saved.Hotkeys; } set { saved.Hotkeys = value; Persist(); } }
+        public bool WantsHotkeys { get { return saved.Hotkeys; } set { Reload(); saved.Hotkeys = value; Persist(); } }
 
         public void Apply(int value)
         {
             if (value < 0 || value >= Policies.Count) throw new ArgumentOutOfRangeException("value");
+            Reload();
             Guid plan = power.Active();
             if (!saved.Originals.Any(b => SamePlan(b.Plan, plan)))
             {
@@ -117,10 +146,18 @@ namespace ProcessLight
         /// <summary>Remet les valeurs d'origine dans tous les modes que ProcessLight a modifiés.</summary>
         public void Restore()
         {
+            Reload();
             foreach (Backup b in saved.Originals.ToList())
             {
                 Guid plan = new Guid(b.Plan);
-                if (power.NameOf(plan) != null) power.Write(plan, b.Ac, b.Dc); // sinon, mode supprimé depuis
+                string name = power.NameOf(plan);
+                if (name != null) // sinon, mode supprimé depuis
+                {
+                    int ac, dc;
+                    power.Write(plan, b.Ac, b.Dc);
+                    power.Read(plan, out ac, out dc);
+                    if (ac != b.Ac || dc != b.Dc) throw new IOException("Windows a gardé une autre valeur dans le mode « " + name + " ».");
+                }
                 saved.Originals.Remove(b);
                 Persist();
             }
@@ -136,18 +173,15 @@ namespace ProcessLight
 
         // ---- Sauvegarde ----
 
+        /// <summary>Le fichier n'avait pas pu être ouvert : réessaie avant tout changement, et laisse l'erreur à l'appelant.</summary>
+        private void Reload() { if (FileRefusal != null) Load(); }
+
         private void Load()
         {
-            if (File.Exists(file))
-            {
-                try { saved = new JavaScriptSerializer().Deserialize<Saved>(File.ReadAllText(file, Encoding.UTF8)) ?? new Saved(); }
-                catch (Exception e)
-                {
-                    if (!(e is ArgumentException || e is InvalidOperationException)) throw;
-                    RecoveredFrom = file + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".illisible";
-                    File.Move(file, RecoveredFrom);
-                }
-            }
+            string aside;
+            saved = Disk.Load<Saved>(file, out aside) ?? new Saved();
+            RecoveredFrom = aside;
+            FileRefusal = null;
             Guid ignored;
             saved.Originals = (saved.Originals ?? new List<Backup>()).Where(b => b != null && Guid.TryParse(b.Plan, out ignored) && Known(b.Ac) && Known(b.Dc)).ToList();
             if (saved.Asked.HasValue && (!Known(saved.Asked.Value) || !Guid.TryParse(saved.Plan, out ignored))) saved.Asked = null;
@@ -158,7 +192,7 @@ namespace ProcessLight
         private void Persist()
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
-            RuleStore.WriteAtomic(file, new JavaScriptSerializer().Serialize(saved), new UTF8Encoding(false));
+            Disk.Write(file, new JavaScriptSerializer().Serialize(saved));
         }
     }
 }

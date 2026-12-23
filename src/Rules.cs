@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -21,6 +20,8 @@ namespace ProcessLight
         public string Launcher { get; set; }
         /// <summary>Launcher choisi à la main quand il n'est pas dans la liste.</summary>
         public string LauncherPath { get; set; }
+        /// <summary>Où se trouve ce programme quand son nom ne suffit pas à le désigner, comme « Launcher.exe » ; sinon null.</summary>
+        public string File { get; set; }
         /// <summary>Nombre de threads du processeur au moment du choix ; 0 si inconnu.</summary>
         public int Threads { get; set; }
         /// <summary>Date du dernier choix : départage deux jeux qui partagent un launcher.</summary>
@@ -33,7 +34,8 @@ namespace ProcessLight
             get
             {
                 if (!Protected) return null;
-                if (!string.IsNullOrEmpty(LauncherPath)) return KeyForFile(Path.GetFileName(LauncherPath));
+                // « Launcher.exe » ne désigne aucun programme en particulier : c'est alors le fichier choisi qui compte.
+                if (!string.IsNullOrEmpty(LauncherPath)) return KeyForFile(Catalog.IsVague(Path.GetFileName(LauncherPath)) ? LauncherPath : Path.GetFileName(LauncherPath));
                 LauncherFamily family = Catalog.Family(Launcher);
                 return family != null && family.Adjustable ? "famille:" + family.Id : null;
             }
@@ -61,22 +63,33 @@ namespace ProcessLight
 
         public Rule Copy() { return (Rule)MemberwiseClone(); }
 
-        public static string KeyFor(string exe) { LauncherFamily family = Catalog.FamilyOf(exe); return family == null ? KeyForFile(exe) : "famille:" + family.Id; }
-        public static string KeyForFile(string exe) { return "fichier:" + exe; }
+        private static string KeyForFile(string file) { return "fichier:" + file; }
+
+        /// <summary>Ce programme ouvert, qui a le même nom, est bien celui de cette règle.</summary>
+        public bool Covers(ProcInfo p)
+        {
+            if (p.Path == null || !Catalog.IsVague(p.Name)) return true;
+            return string.IsNullOrEmpty(File) ? Catalog.FamilyOf(p.Name, p.Path) == null : NtPath.Same(p.Path, File);
+        }
+
+        /// <summary>Ce programme ouvert est le launcher que cette règle fait régler.</summary>
+        public bool Launches(ProcInfo p)
+        {
+            string key = LauncherKey;
+            if (key == null) return false;
+            if (string.IsNullOrEmpty(LauncherPath))
+            {
+                LauncherFamily family = Catalog.FamilyOf(p.Name, p.Path);
+                return family != null && family.Id == Launcher;
+            }
+            return p.Name.Equals(Path.GetFileName(LauncherPath), StringComparison.OrdinalIgnoreCase) && (p.Path == null || !Catalog.IsVague(p.Name) || NtPath.Same(p.Path, LauncherPath));
+        }
 
         [ScriptIgnore]
         public bool UsesSteam { get { return Protected && string.IsNullOrEmpty(Launcher) && string.IsNullOrEmpty(LauncherPath); } }
 
         [ScriptIgnore]
-        public ulong MaskValue
-        {
-            get
-            {
-                ulong value;
-                return ulong.TryParse(Mask, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value) ? value : 0;
-            }
-            set { Mask = value.ToString("X", CultureInfo.InvariantCulture); }
-        }
+        public ulong MaskValue { get { return Topology.FromHex(Mask); } set { Mask = Topology.Hex(value); } }
     }
 
     /// <summary>Ce que le fichier .cmd a constaté au dernier lancement du jeu.</summary>
@@ -87,6 +100,20 @@ namespace ProcessLight
         public bool Refused;
         /// <summary>Cœurs donnés au lancement ; 0 si inconnu (ancienne version).</summary>
         public ulong Mask;
+        /// <summary>Pourquoi le fichier n'a pas pu être lu, ou null.</summary>
+        public string Unreadable;
+
+        internal static LaunchTrace Read(string path)
+        {
+            var trace = new LaunchTrace { When = File.GetLastWriteTime(path) };
+            try { trace.Mask = Topology.FromHex(Disk.Read(path)); }
+            catch (Exception e)
+            {
+                if (!Disk.Refused(e)) throw;
+                trace.Unreadable = e.Message;
+            }
+            return trace;
+        }
     }
 
     /// <summary>
@@ -100,9 +127,12 @@ namespace ProcessLight
         private readonly string file;
         private readonly string launchDir;
         private readonly Dictionary<string, Rule> rules = new Dictionary<string, Rule>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> launchErrors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Renseigné si le fichier de règles était illisible et a été mis de côté.</summary>
         public string RecoveredFrom { get; private set; }
+        /// <summary>Fichiers de lancement que le disque a refusés, et pourquoi : le jeu partirait avec ses anciens cœurs, ou pas du tout.</summary>
+        public List<KeyValuePair<string, string>> LaunchErrors { get { lock (gate) return launchErrors.ToList(); } }
 
         public RuleStore(string dataDir, Topology topology)
         {
@@ -116,6 +146,8 @@ namespace ProcessLight
         /// <summary>Change à chaque modification des règles.</summary>
         public int Revision { get; private set; }
         public string LaunchDirectory { get { return launchDir; } }
+        /// <summary>Dossier où ProcessLight range tout ce qu'il retient.</summary>
+        public string DataDirectory { get { return Path.GetDirectoryName(launchDir); } }
 
         public Rule Get(string exe) { lock (gate) { Rule r; return rules.TryGetValue(exe, out r) ? r : null; } }
         public List<Rule> All() { lock (gate) return rules.Values.OrderBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase).ToList(); }
@@ -130,12 +162,8 @@ namespace ProcessLight
         public void Save(Rule rule)
         {
             if (rule.MaskValue == 0) throw new ArgumentException("il faut au moins un cœur.");
-            lock (gate)
-            {
-                rule.Threads = ThreadsNow;
-                Put(rule);
-                Persist();
-            }
+            rule.Threads = ThreadsNow;
+            Change(delegate { Put(rule); });
         }
 
         /// <summary>
@@ -144,11 +172,25 @@ namespace ProcessLight
         /// </summary>
         public void Import(IEnumerable<Rule> added)
         {
+            // Dans l'ordre d'origine : le dernier jeu choisi garde le launcher partagé.
+            Change(delegate { foreach (Rule rule in added.OrderBy(r => r.Updated).ToList()) Put(rule); });
+        }
+
+        /// <summary>Tout ou rien : si le disque refuse, les règles restent celles d'avant, à l'écran comme dans le fichier.</summary>
+        private void Change(Action change)
+        {
             lock (gate)
             {
-                // Dans l'ordre d'origine : le dernier jeu choisi garde le launcher partagé.
-                try { foreach (Rule rule in added.OrderBy(r => r.Updated).ToList()) Put(rule); }
-                finally { Persist(); } // ce qui est déjà en place reste en accord avec le fichier
+                var before = new Dictionary<string, Rule>(rules, StringComparer.OrdinalIgnoreCase);
+                try { change(); Persist(); }
+                catch
+                {
+                    List<string> touched = before.Keys.Union(rules.Keys, StringComparer.OrdinalIgnoreCase).Where(exe => !before.ContainsKey(exe) || !rules.ContainsKey(exe) || before[exe] != rules[exe]).ToList();
+                    rules.Clear();
+                    foreach (var r in before) rules[r.Key] = r.Value;
+                    foreach (string exe in touched) TryWriteLaunchFile(exe);
+                    throw;
+                }
             }
         }
 
@@ -164,17 +206,21 @@ namespace ProcessLight
             rules[rule.Exe] = rule;
         }
 
-        public void Delete(string exe)
+        public void Delete(string exe) { Delete(new[] { exe }); }
+
+        public void Delete(IEnumerable<string> exes)
         {
-            lock (gate)
+            List<Rule> gone = exes.Select(Get).Where(r => r != null).ToList();
+            if (gone.Count == 0) return;
+            Change(delegate
             {
-                Rule old;
-                if (!rules.TryGetValue(exe, out old)) return;
-                // Steam appelle peut-être encore ce fichier : on le garde, sans restriction, pour que le jeu démarre toujours.
-                if (old.Protected) WriteLaunchFile(exe, null);
-                rules.Remove(exe);
-                Persist();
-            }
+                foreach (Rule old in gone)
+                {
+                    // Steam appelle peut-être encore ce fichier : on le garde, sans restriction, pour que le jeu démarre toujours.
+                    if (old.Protected) WriteLaunchFile(old.Exe, null);
+                    rules.Remove(old.Exe);
+                }
+            });
         }
 
         // ---- Fichiers de lancement ----
@@ -190,11 +236,7 @@ namespace ProcessLight
             string done = Path.ChangeExtension(LaunchFile(exe), ".lance"), refused = Path.ChangeExtension(LaunchFile(exe), ".refus");
             DateTime ok = File.GetLastWriteTime(done), ko = File.GetLastWriteTime(refused);
             if (File.Exists(refused) && (!File.Exists(done) || ko >= ok)) return new LaunchTrace { When = ko, Refused = true };
-            if (!File.Exists(done)) return null;
-            ulong mask;
-            try { ulong.TryParse(File.ReadAllText(done).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out mask); }
-            catch (IOException) { mask = 0; }
-            return new LaunchTrace { When = ok, Mask = mask };
+            return File.Exists(done) ? LaunchTrace.Read(done) : null;
         }
 
         private string HeritageFile(string exe) { return Path.ChangeExtension(LaunchFile(exe), ".herite"); }
@@ -204,7 +246,7 @@ namespace ProcessLight
         {
             lock (gate)
             {
-                WriteAtomic(HeritageFile(exe), mask.ToString("X", CultureInfo.InvariantCulture), Encoding.ASCII);
+                Disk.Write(HeritageFile(exe), Topology.Hex(mask), Encoding.ASCII);
                 File.SetLastWriteTime(HeritageFile(exe), started);
             }
         }
@@ -217,9 +259,8 @@ namespace ProcessLight
             lock (gate)
             {
                 string path = HeritageFile(rule.Exe);
-                ulong mask;
-                if (!File.Exists(path) || !ulong.TryParse(File.ReadAllText(path), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out mask)) return null;
-                return new LaunchTrace { When = File.GetLastWriteTime(path), Mask = mask };
+                LaunchTrace trace = File.Exists(path) ? LaunchTrace.Read(path) : null;
+                return trace == null || (trace.Mask == 0 && trace.Unreadable == null) ? null : trace;
             }
         }
 
@@ -227,7 +268,7 @@ namespace ProcessLight
         {
             const string free = "start \"\" /b %*\r\n";
             if (!mask.HasValue) return "@echo off\r\n" + free;
-            string hex = mask.Value.ToString("X", CultureInfo.InvariantCulture);
+            string hex = Topology.Hex(mask.Value);
             // « start » ne signale pas des cœurs inexistants : on compare d'abord le nombre de threads.
             // En cas de refus, le jeu démarre quand même, sans restriction, et la trace le dit.
             return "@echo off\r\n"
@@ -239,13 +280,32 @@ namespace ProcessLight
                  + ">\"%~dpn0.refus\" echo " + hex + "\r\n"
                  + free;
         }
+
         private void WriteLaunchFile(string exe, ulong? mask)
         {
             string script = LaunchScript(mask.HasValue ? (ulong?)topology.Clamp(mask.Value) : null, ThreadsNow);
             string path = LaunchFile(exe);
-            if (File.Exists(path) && File.ReadAllText(path, Encoding.ASCII) == script) return;
-            WriteAtomic(path, script, Encoding.ASCII);
+            if (!File.Exists(path) || Disk.Read(path, Encoding.ASCII) != script) Disk.Write(path, script, Encoding.ASCII);
+            launchErrors.Remove(exe);
         }
+
+        /// <summary>Met ce fichier en accord avec les règles sans arrêter l'appelant : un refus est retenu dans LaunchErrors.</summary>
+        private void TryWriteLaunchFile(string exe)
+        {
+            Rule rule;
+            bool game = rules.TryGetValue(exe, out rule) && rule.Protected;
+            // Une appli n'a pas ce fichier. Règle périmée : l'ancien fichier la refusera de lui-même au lancement.
+            if (game ? Outdated(rule) : !File.Exists(LaunchFile(exe))) { launchErrors.Remove(exe); return; }
+            try { WriteLaunchFile(exe, game ? (ulong?)rule.MaskValue : null); }
+            catch (Exception e)
+            {
+                if (!Disk.Refused(e)) throw;
+                launchErrors[exe] = e.Message;
+            }
+        }
+
+        /// <summary>Réessaie les fichiers de lancement refusés par le disque.</summary>
+        public void RetryLaunchFiles() { lock (gate) foreach (string exe in launchErrors.Keys.ToList()) TryWriteLaunchFile(exe); }
 
         /// <summary>Nom de fichier sans caractère que l'invite de commandes interpréterait.</summary>
         private static string SafeName(string exe)
@@ -263,24 +323,16 @@ namespace ProcessLight
 
         private void Load()
         {
-            if (!File.Exists(file)) return;
-            List<Rule> loaded;
-            try { loaded = new JavaScriptSerializer().Deserialize<List<Rule>>(File.ReadAllText(file, Encoding.UTF8)) ?? new List<Rule>(); }
-            catch (Exception e)
-            {
-                if (!(e is ArgumentException || e is InvalidOperationException)) throw;
-                RecoveredFrom = file + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".illisible";
-                File.Move(file, RecoveredFrom);
-                return;
-            }
+            string aside;
+            List<Rule> loaded = Disk.Load<List<Rule>>(file, out aside) ?? new List<Rule>();
+            RecoveredFrom = aside;
             foreach (Rule rule in loaded)
             {
-                if (string.IsNullOrEmpty(rule.Exe) || rule.MaskValue == 0) continue;
+                if (rule == null || string.IsNullOrEmpty(rule.Exe) || rule.MaskValue == 0) continue;
                 rule.Title = Catalog.TitleFor(rule.Exe, rule.Title);
                 if (Catalog.FindGame(rule.Exe) != null) rule.Protected = true;
                 rules[rule.Exe] = rule;
-                // Règle périmée : l'ancien fichier la refusera de lui-même au lancement.
-                if (rule.Protected && !Outdated(rule)) WriteLaunchFile(rule.Exe, rule.MaskValue);
+                if (rule.Protected) TryWriteLaunchFile(rule.Exe);
             }
         }
 
@@ -289,14 +341,7 @@ namespace ProcessLight
             Revision++;
             var json = new JavaScriptSerializer();
             string[] lines = rules.Values.OrderBy(r => r.Exe, StringComparer.OrdinalIgnoreCase).Select(r => json.Serialize(r)).ToArray();
-            WriteAtomic(file, "[" + string.Join(",\r\n", lines) + "]", new UTF8Encoding(false));
-        }
-
-        internal static void WriteAtomic(string path, string content, Encoding encoding)
-        {
-            string temp = path + ".tmp";
-            File.WriteAllText(temp, content, encoding);
-            if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
+            Disk.Write(file, "[" + string.Join(",\r\n", lines) + "]");
         }
     }
 }

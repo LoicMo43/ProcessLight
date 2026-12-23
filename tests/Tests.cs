@@ -5,12 +5,16 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace ProcessLight.Tests
 {
@@ -38,6 +42,9 @@ namespace ProcessLight.Tests
                 for (int n = 1, i = 0; i < 600; i++, Thread.Sleep(100)) if (File.Exists(args[1] + n)) { Spawn(args[2], args.Length > 4 ? args[4] : "--dormir " + args[3]); n++; }
                 return 0;
             }
+            if (args.Length >= 2 && args[0] == "--appli") return RunRealApp(args[1], args.Skip(2).ToArray());
+            // Faux Steam : « -shutdown » ferme celui qui a été ouvert depuis le même fichier, comme le vrai.
+            if (args.Length == 1 && args[0] == "-shutdown") { foreach (ProcInfo p in ProcessScanner.Snapshot().Where(p => p.Pid != Process.GetCurrentProcess().Id && NtPath.Same(ProcessScanner.PathOf(p), self))) Process.GetProcessById(p.Pid).Kill(); return 0; }
             // Une copie renommée ne doit jamais relancer les tests, sinon elle se multiplierait.
             if (!Path.GetFileName(self).Equals("ProcessLightTests.exe", StringComparison.OrdinalIgnoreCase)) { Thread.Sleep(20000); return 0; }
 
@@ -48,7 +55,7 @@ namespace ProcessLight.Tests
             try
             {
                 if (args.Length >= 2 && args[0] == "--apercu") { Preview(args[1]); return 0; }
-                foreach (MethodInfo test in typeof(TestProgram).GetMethods(BindingFlags.NonPublic | BindingFlags.Static).Where(m => m.Name.StartsWith("Test_") && (args.Length < 2 || args[0] != "--seul" || m.Name.Contains(args[1]))))
+                foreach (MethodInfo test in typeof(TestProgram).GetMethods(BindingFlags.NonPublic | BindingFlags.Static).Where(m => m.Name.StartsWith("Test_") && (args.Length < 2 || args[0] != "--seul" || Regex.IsMatch(m.Name, args[1]))))
                 {
                     try { test.Invoke(null, null); passed++; Console.WriteLine("ok     " + test.Name.Substring(5).Replace('_', ' ')); }
                     catch (TargetInvocationException e) { failures++; Console.WriteLine("ECHEC  " + test.Name.Substring(5).Replace('_', ' ') + "\n       " + (e.InnerException.GetType() == typeof(Exception) ? e.InnerException.Message : e.InnerException.ToString())); }
@@ -58,7 +65,10 @@ namespace ProcessLight.Tests
             }
             finally
             {
-                foreach (Process p in started) try { if (!p.HasExited) p.Kill(); p.WaitForExit(2000); } catch (InvalidOperationException) { }
+                foreach (Process p in started) try { if (!p.HasExited) p.Kill(); p.WaitForExit(2000); }
+                    catch (InvalidOperationException) { }
+                    catch (System.ComponentModel.Win32Exception) { } // déjà en train de se fermer
+                Registry.CurrentUser.DeleteSubKeyTree(RunKey, false);
                 Directory.Delete(work, true);
             }
         }
@@ -187,6 +197,616 @@ namespace ProcessLight.Tests
             // Parent retenu mais fermé pendant un jeu Steam : toujours le doute, donc protégé.
             seen = Seen(Seen(new List<ProcInfo>(), Proc(6, 1, "truc.exe")), game());
             Equal(Kind.Protected, Catalog.Classify(seen.Last(), null, true).Kind);
+        }
+
+        // ---- Dossiers de jeux ----
+
+        /// <summary>Une copie du programme de test sous ce chemin, démarrée. Son parent n'est pas un launcher.</summary>
+        private static Process FakeAt(string file, string args = "--dormir 30")
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            if (!File.Exists(file)) File.Copy(self, file);
+            Process p = Spawn(file, args);
+            started.Add(p);
+            return p;
+        }
+
+        /// <summary>Un dossier Steam d'essai, avec ses bibliothèques. Le vrai n'est pas consulté.</summary>
+        private static string FakeLibraries(string name, params string[] more)
+        {
+            string root = Path.Combine(work, name), list = Path.Combine(root, "steamapps", "libraryfolders.vdf");
+            foreach (string library in new[] { root }.Concat(more)) Directory.CreateDirectory(Path.Combine(library, "steamapps", "common"));
+            File.WriteAllText(list, "\"libraryfolders\"\n{\n" + string.Concat(new[] { root }.Concat(more).Select((l, i) => "\t\"" + i + "\"\n\t{\n\t\t\"path\"\t\t\"" + l.Replace("\\", "\\\\") + "\"\n\t\t\"label\"\t\t\"\"\n\t\t\"apps\"\n\t\t{\n\t\t\t\"730\"\t\t\"1\"\n\t\t}\n\t}\n")) + "}\n");
+            return root;
+        }
+
+        private static void Manifest(string library, int id, string name, string folder)
+        {
+            File.WriteAllText(Path.Combine(library, "steamapps", "appmanifest_" + id + ".acf"), "\"AppState\"\n{\n\t\"appid\"\t\t\"" + id + "\"\n\t\"Universe\"\t\t\"1\"\n\t\"LauncherPath\"\t\t\"C:\\\\Steam\\\\steam.exe\"\n\t\"name\"\t\t\"" + name.Replace("\"", "\\\"") + "\"\n\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"" + folder + "\"\n\t\"UserConfig\"\n\t{\n\t\t\"name\"\t\t\"autre\"\n\t}\n}\n");
+        }
+
+        private static void Test_chemin_lu_sans_ouvrir_le_programme()
+        {
+            Process p = Fake("applichemin.exe", "--dormir 20");
+            ProcInfo info = Snap(p.Id);
+            Equal(NtPath.Of(work) + "applichemin.exe", ProcessScanner.PathOf(info));
+            True(ProcessScanner.PathOf(info).StartsWith(@"\Device\"), "chemin donné par le noyau");
+            Equal(true, NtPath.Same(ProcessScanner.PathOf(info), Path.Combine(work, "APPLICHEMIN.exe"))); Equal(false, NtPath.Same(ProcessScanner.PathOf(info), self));
+            // Programme sans chemin, fermé, ou numéro déjà repris : on ne sait pas, et on le dit.
+            Equal(null, ProcessScanner.PathOf(new ProcInfo { Pid = 4, Name = "System" }));
+            Equal(null, ProcessScanner.PathOf(new ProcInfo { Pid = p.Id, Name = "autre.exe" }));
+            Equal(null, ProcessScanner.PathOf(new ProcInfo { Pid = 0x7FFFFFF0, Name = "absent.exe" }));
+            // Un chemin plus long que le premier essai de lecture.
+            string deep = Path.Combine(work, new string('a', 240 - work.Length - 17), "applilongue.exe");
+            string read = ProcessScanner.PathOf(Snap(FakeAt(deep).Id));
+            True(read.Length > 256, "chemin de " + read.Length + " caractères");
+            Equal(NtPath.Of(Path.GetDirectoryName(deep)) + "applilongue.exe", read); Equal(deep, NtPath.ToDos(read)); Equal(null, NtPath.ToDos(@"\Device\Inconnu\applilongue.exe"));
+            // Presque tous les programmes de cette session en ont un.
+            int session = Process.GetCurrentProcess().SessionId;
+            List<ProcInfo> mine = ProcessScanner.Snapshot().Where(o => o.SessionId == session && !Catalog.IsUntouchable(o.Name)).ToList();
+            True(mine.Count(o => ProcessScanner.PathOf(o) != null) >= mine.Count * 0.9, "chemins lus");
+        }
+
+        private static void Test_le_dossier_ajoute_une_protection_sans_en_retirer()
+        {
+            var steam = new GamePlace { Family = "steam", AppId = 42, Title = "Jeu" };
+            Func<string, GamePlace, string, ProcInfo> at = delegate(string name, GamePlace place, string path) { ProcInfo p = Proc(7, 6, name); p.Place = place; p.Path = path; return p; };
+            const string elsewhere = @"\Device\HarddiskVolume3\Outils\inconnu.exe";
+            // Rangé avec les jeux : protégé, mais l'utilisateur garde la main.
+            ProcInfo found = at("inconnu.exe", steam, null);
+            Classification c = Catalog.Classify(found, null, false);
+            Equal(Kind.Protected, c.Kind); Equal(true, c.ByPlace); Equal(false, c.Locked);
+            Equal(Kind.Normal, Catalog.Classify(found, new Rule { Exe = "inconnu.exe" }, false).Kind);
+            Equal(Kind.Protected, Catalog.Classify(at("inconnu.exe", null, elsewhere), new Rule { Exe = "inconnu.exe", Protected = true }, false).Kind);
+            // Rangé ailleurs : aucune protection ne disparaît.
+            Equal(Kind.Protected, KindOf(at("cs2.exe", null, elsewhere), false, null));
+            Equal(Kind.Protected, KindOf(at("inconnu.exe", null, elsewhere), false, null, Proc(6, 1, "steam.exe")));
+            Equal(Kind.Protected, KindOf(at("inconnu.exe", null, elsewhere), true, null));
+            Equal(Kind.Untouchable, KindOf(at("BEService.exe", steam, null), false, new Rule { Exe = "BEService.exe" }));
+            // Sans chemin, ou dans un dossier quelconque : comme avant.
+            Equal(Kind.Normal, KindOf(at("inconnu.exe", null, null), false, null)); Equal(Kind.Normal, KindOf(at("inconnu.exe", null, elsewhere), false, null));
+        }
+
+        private static void Test_jeu_reconnu_dans_une_bibliotheque_Steam()
+        {
+            string second = Path.Combine(work, "Autre disque (jeux)"), root = FakeLibraries("steam-biblio", second), away = Path.Combine(work, "deplace");
+            Manifest(root, 4242, "Jeu \"d'essai\" n° 1", "JeuEssai"); Manifest(second, 5151, "Deuxième jeu", "Deuxieme");
+            Manifest(second, 60, "Partagé A", "Commun"); Manifest(second, 70, "Partagé B", "Commun"); Manifest(second, 80, "Déplacé", "Deplace");
+            string common = Path.Combine(second, "steamapps", "common"), link = Path.Combine(common, "Deplace");
+            Directory.CreateDirectory(away);
+            using (Process mk = Process.Start(new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + away + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })) mk.WaitForExit();
+            try
+            {
+                Topology t = Topology.Detect();
+                RuleStore s = Store("biblio");
+                var engine = new Engine(s, t, new Steam(root));
+                Process game = FakeAt(Path.Combine(root, @"steamapps\common\JeuEssai\bin\win64\jeubiblio1.exe"));
+                FakeAt(Path.Combine(common, @"Deuxieme\jeubiblio2.exe")); FakeAt(Path.Combine(common, @"Commun\jeubiblio3.exe")); FakeAt(Path.Combine(common, @"SansFiche\jeubiblio4.exe"));
+                FakeAt(Path.Combine(link, "jeubiblio5.exe")); FakeAt(Path.Combine(root, "horsbiblio.exe")); FakeAt(Path.Combine(common, @"Deuxieme\cs2.exe"));
+                List<ProgramEntry> seen = engine.Tick();
+                Action<string, Kind, int, string> check = delegate(string exe, Kind kind, int id, string title)
+                {
+                    ProgramEntry e = seen.Single(x => x.Exe == exe);
+                    True(e.Kind == kind && e.AppId == id && e.Title == title && e.Family == (kind == Kind.Protected ? "steam" : null), exe + ", obtenu " + e.Kind + " " + e.AppId + " " + e.Title + " " + e.Family);
+                };
+                check("jeubiblio1.exe", Kind.Protected, 4242, "Jeu \"d'essai\" n° 1");
+                check("jeubiblio2.exe", Kind.Protected, 5151, "Deuxième jeu");
+                check("jeubiblio3.exe", Kind.Protected, 0, "Jeubiblio3"); // deux jeux dans ce dossier : on ne devine pas lequel
+                check("jeubiblio4.exe", Kind.Protected, 0, "Jeubiblio4");
+                check("jeubiblio5.exe", Kind.Protected, 80, "Déplacé"); // jeu déplacé par une jonction
+                check("horsbiblio.exe", Kind.Normal, 0, "Horsbiblio"); // le dossier de Steam lui-même n'est pas une bibliothèque
+                Equal(5151, seen.Single(e => e.Exe == "cs2.exe").AppId); Equal(true, seen.Single(e => e.Exe == "cs2.exe").Locked);
+                Equal(null, engine.Folders.LastError);
+
+                // Reconnu comme jeu : une règle ne l'ouvre pas. Corrigé en appli par l'utilisateur : réglé tout de suite.
+                Equal(false, seen.Single(e => e.Exe == "jeubiblio1.exe").Locked);
+                s.Save(new Rule { Exe = "jeubiblio1.exe", Title = "Essai", Protected = true, MaskValue = 3, AppId = 4242 }); engine.Tick();
+                Equal(t.All, Mask(game));
+                s.Save(new Rule { Exe = "jeubiblio1.exe", Title = "Essai", MaskValue = 3 });
+                seen = engine.Tick();
+                Equal(3UL, Mask(game)); check("jeubiblio2.exe", Kind.Protected, 5151, "Deuxième jeu");
+                Equal(Kind.Normal, seen.Single(e => e.Exe == "jeubiblio1.exe").Kind); Equal(ApplyResult.Applied, seen.Single(e => e.Exe == "jeubiblio1.exe").Applied.Value);
+                List<Returned> back;
+                engine.Delete(new[] { "jeubiblio1.exe" }, out back);
+                Equal(1, back.Count); Equal(t.All, Mask(game));
+
+                // Une bibliothèque ajoutée pendant que ProcessLight tourne, puis une liste interdite : le reste marche, et ça se voit.
+                string third = Path.Combine(work, "biblio-3");
+                FakeLibraries("steam-biblio", second, third); Manifest(third, 90, "Troisième", "Trois");
+                FakeAt(Path.Combine(third, @"steamapps\common\Trois\jeubiblio6.exe"));
+                seen = engine.Tick();
+                check("jeubiblio6.exe", Kind.Protected, 90, "Troisième");
+                string list = Path.Combine(root, @"steamapps\libraryfolders.vdf");
+                Deny(list, true);
+                try
+                {
+                    engine = new Engine(s, t, new Steam(root)); seen = engine.Tick();
+                    check("jeubiblio1.exe", Kind.Protected, 4242, "Jeu \"d'essai\" n° 1"); Equal(Kind.Normal, seen.Single(e => e.Exe == "jeubiblio6.exe").Kind);
+                    var watch = Watching(s, engine, new SteamLink(s, s.DataDirectory, null, () => false, id => false), t);
+                    watch.Pass(false);
+                    True(watch.Current.Single().Text.StartsWith("ProcessLight n'arrive pas à lire la liste des jeux installés : "), "refus montré");
+                    Deny(list, false);
+                    watch.Pass(false); Equal(0, watch.Current.Count); // et il disparaît sans rien relancer, fenêtre fermée
+                }
+                finally { Deny(list, false); }
+
+                // Fiche incomplète : le jeu reste protégé, sans nom, et la raison se voit jusqu'à ce que Steam la réécrive.
+                File.WriteAllText(Path.Combine(second, "steamapps", "appmanifest_81.acf"), "\"AppState\"\n{\n\t\"appid\"\t\t\"81\"\n");
+                engine = new Engine(s, t, new Steam(root)); seen = engine.Tick();
+                check("jeubiblio4.exe", Kind.Protected, 0, "Jeubiblio4"); check("jeubiblio2.exe", Kind.Protected, 5151, "Deuxième jeu");
+                Equal("« appmanifest_81.acf », écrit par Steam, est incomplet.", engine.Folders.LastError);
+                Manifest(second, 81, "Retrouvé", "SansFiche");
+                Thread.Sleep(2100); seen = engine.Tick();
+                check("jeubiblio4.exe", Kind.Protected, 81, "Retrouvé"); Equal(null, engine.Folders.LastError);
+            }
+            finally { foreach (int i in Enumerable.Range(1, 6)) KillAll("jeubiblio" + i); KillAll("horsbiblio"); KillAll("cs2"); Directory.Delete(link); }
+        }
+
+        /// <summary>Formats relevés dans les fichiers et le registre de chaque launcher, reproduits ici : aucun n'est installé sur le PC de développement.</summary>
+        private static void Test_jeux_declares_par_Epic_GOG_et_Ubisoft()
+        {
+            string items = Path.Combine(work, "epic"), games = Path.Combine(work, "autres jeux");
+            Directory.CreateDirectory(items);
+            Action<string, string, string, string> epic = (file, folder, title, kinds) => File.WriteAllText(Path.Combine(items, file + ".item"), "{\"FormatVersion\":0,\"DisplayName\":\"" + title + "\",\"InstallLocation\":\"" + folder.Replace("\\", "\\\\") + "\"" + (kinds == null ? "" : ",\"AppCategories\":[" + kinds + "]") + "}");
+            epic("a", Path.Combine(games, "JeuEpic"), "Jeu Epic", "\"public\",\"games\",\"applications\""); epic("b", Path.Combine(games, "Moteur"), "Moteur 3D", "\"public\",\"engines\"");
+            epic("c", Path.GetPathRoot(work), "Disque entier", "\"games\""); epic("d", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Program Files", "\"games\""); epic("e", "", "Sans dossier", null);
+            File.WriteAllText(Path.Combine(items, "abime.item"), "{\"DisplayName\":");
+            string gog = RunKey + "\\gog", ubisoft = RunKey + "\\ubisoft";
+            Action<string, string, string> set = delegate(string key, string name, string value) { using (RegistryKey k = Registry.CurrentUser.CreateSubKey(key)) k.SetValue(name, value); };
+            set(gog + "\\1", "path", Path.Combine(games, "JeuGog")); set(gog + "\\1", "gameName", "Jeu GOG"); set(gog + "\\1", "dependsOn", "");
+            set(gog + "\\2", "path", Path.Combine(games, "JeuGog")); set(gog + "\\2", "gameName", "Extension"); set(gog + "\\2", "dependsOn", "1");
+            set(ubisoft + "\\3", "InstallDir", Path.Combine(games, "JeuUbi").Replace('\\', '/') + "/");
+            var others = new OtherLibraries { EpicManifests = items, Hive = Registry.CurrentUser, GogGames = gog, UbisoftInstalls = ubisoft };
+
+            foreach (string folder in new[] { "JeuEpic", "Moteur", "JeuGog", "JeuUbi", "Ailleurs" }) FakeAt(Path.Combine(games, folder, "autre" + folder + ".exe"));
+            try
+            {
+                var engine = new Engine(Store("autres-jeux"), Topology.Detect(), null, others);
+                List<ProgramEntry> seen = engine.Tick();
+                Func<string, string> what = delegate(string exe) { ProgramEntry e = seen.Single(x => x.Exe == exe); return e.Kind + " " + e.Family + " " + e.Title; };
+                Equal("Protected epic Jeu Epic", what("autreJeuEpic.exe")); Equal("Protected gog Jeu GOG", what("autreJeuGog.exe")); Equal("Protected ubisoft AutreJeuUbi", what("autreJeuUbi.exe"));
+                Equal("Normal  AutreMoteur", what("autreMoteur.exe")); Equal("Normal  AutreAilleurs", what("autreAilleurs.exe"));
+                // Un fichier abîmé n'empêche pas de reconnaître les autres jeux, mais il se voit, jusqu'à ce qu'Epic le réécrive.
+                Equal("« abime.item », écrit par Epic Games, est abîmé.", engine.Folders.LastError);
+                epic("abime", Path.Combine(games, "Ailleurs"), "Réparé", null);
+                seen = engine.Tick();
+                Equal(null, engine.Folders.LastError); Equal("Protected epic Réparé", what("autreAilleurs.exe"));
+                // Rien d'installé : rien de reconnu, et aucune erreur.
+                engine = new Engine(Store("autres-jeux"), Topology.Detect(), null, new OtherLibraries { EpicManifests = Path.Combine(work, "absent"), Hive = Registry.CurrentUser, GogGames = "Absent", UbisoftInstalls = "Absent" });
+                seen = engine.Tick();
+                Equal("Normal  AutreJeuEpic", what("autreJeuEpic.exe")); Equal(null, engine.Folders.LastError);
+            }
+            finally { foreach (string folder in new[] { "JeuEpic", "Moteur", "JeuGog", "JeuUbi", "Ailleurs" }) KillAll("autre" + folder); }
+        }
+
+        private static void Test_Launcher_exe_n_est_Rockstar_que_dans_son_dossier()
+        {
+            const string home = @"C:\Program Files\Rockstar Games\Launcher\", other = @"D:\Outils\Launcher.exe";
+            foreach (string exe in new[] { "Launcher.exe", "LauncherPatcher.exe" })
+            {
+                Equal("rockstar", Catalog.FamilyOf(exe, home + exe).Id); Equal("rockstar", Catalog.FamilyOf(exe, @"\Device\HarddiskVolume7\ROCKSTAR GAMES\launcher\" + exe).Id);
+                Equal("rockstar", Catalog.FamilyOf(exe).Id); // chemin inconnu : comme avant
+                Equal(null, Catalog.FamilyOf(exe, @"D:\Outils\" + exe)); Equal(null, Catalog.FamilyOf(exe, home + @"Autre\" + exe));
+            }
+            Equal("epic", Catalog.FamilyOf("EpicGamesLauncher.exe", @"D:\Outils\EpicGamesLauncher.exe").Id); // les autres noms suffisent
+            Equal(false, Affinity.Allowed("Launcher.exe", Kind.Normal, home + "Launcher.exe")); Equal(true, Affinity.Allowed("Launcher.exe", Kind.Normal, other)); Equal(false, Affinity.Allowed("Launcher.exe", Kind.Normal));
+
+            // Ce qu'un autre Launcher.exe démarre reste protégé, mais n'est plus attribué à Rockstar.
+            ProcInfo steam = Proc(5, 1, "steam.exe"), middle = Proc(6, 5, "Launcher.exe"), game = Proc(7, 6, "inconnu.exe");
+            middle.Path = other;
+            Seen(new List<ProcInfo>(), steam, middle, game);
+            Classification c = Catalog.Classify(game, null, false);
+            Equal(Kind.Protected, c.Kind); Equal("steam", c.Family);
+            middle = Proc(6, 5, "Launcher.exe"); game = Proc(7, 6, "inconnu.exe");
+            middle.Path = other;
+            Seen(new List<ProcInfo>(), middle, game);
+            c = Catalog.Classify(game, null, false);
+            Equal(Kind.Protected, c.Kind); Equal(null, c.Family);
+            c = Catalog.Classify(middle, null, false);
+            Equal(Kind.Normal, c.Kind); Equal(false, c.Locked);
+        }
+
+        private static void Test_seul_le_bon_Launcher_exe_est_regle()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s = Store("launchers-homonymes");
+            var engine = new Engine(s, t);
+            string home = Path.Combine(work, @"Rockstar Games\Launcher\Launcher.exe"), mine = Path.Combine(work, @"Mon jeu\Launcher.exe"), tool = Path.Combine(work, @"Outil\Launcher.exe");
+            Process rockstar = FakeAt(home), chosen = FakeAt(mine), app = FakeAt(tool);
+            Action<ulong, ulong, ulong> masks = delegate(ulong a, ulong b, ulong c) { engine.Tick(); Equal(a, Mask(rockstar)); Equal(b, Mask(chosen)); Equal(c, Mask(app)); };
+
+            s.Save(new Rule { Exe = "jeurockstar.exe", Title = "Jeu Rockstar", Protected = true, MaskValue = 3, Launcher = "rockstar" });
+            masks(3, t.All, t.All);
+            // Le launcher choisi avec « Autre… » : lui seul, et ce n'est pas le même que celui de Rockstar.
+            s.Save(new Rule { Exe = "monjeu.exe", Title = "Mon jeu", Protected = true, MaskValue = 0xC, LauncherPath = mine });
+            masks(3, 0xC, t.All);
+            Equal(LauncherState.Applied, engine.LauncherOf("jeurockstar.exe").State); Equal(LauncherState.Applied, engine.LauncherOf("monjeu.exe").State);
+            // Une règle d'appli vise un fichier précis, pas tous ceux qui portent ce nom.
+            s.Save(new Rule { Exe = "Launcher.exe", Title = "Outil", MaskValue = 0x30, File = tool });
+            masks(3, 0xC, 0x30);
+            ProgramEntry seen = engine.Tick().Single(e => e.Exe == "Launcher.exe");
+            Equal(Kind.Normal, seen.Kind); Equal(1, seen.Count); Equal(1, seen.Masks.Count); Equal(ApplyResult.Applied, seen.Applied.Value); Equal(tool, seen.File);
+
+            List<Returned> back;
+            engine.Delete(new[] { "monjeu.exe" }, out back);
+            Equal(chosen.Id, back.Single().Program.Pid);
+            masks(3, t.All, 0x30);
+            // Enregistrée sans emplacement, par exemple dans un fichier reçu : tous les autres, mais jamais le launcher de Rockstar.
+            s.Save(new Rule { Exe = "Launcher.exe", Title = "Outil", MaskValue = 0x30 });
+            masks(3, 0x30, 0x30);
+            engine.Delete(new[] { "Launcher.exe" }, out back);
+            Equal(2, back.Count); masks(3, t.All, t.All);
+            s.Delete("jeurockstar.exe"); masks(t.All, t.All, t.All);
+            KillAll("Launcher");
+        }
+
+        /// <summary>Un launcher rangé avec les jeux, mais choisi par l'utilisateur dans une règle d'avant : il reste réglé.</summary>
+        private static void Test_launcher_choisi_regle_meme_dans_une_bibliotheque()
+        {
+            Topology t = Topology.Detect();
+            string root = FakeLibraries("steam-launcher"), file = Path.Combine(root, @"steamapps\common\Jeu\lanceurbiblio.exe");
+            Manifest(root, 11, "Jeu", "Jeu");
+            RuleStore s = Store("launcher-biblio");
+            s.Save(new Rule { Exe = "jeubiblio.exe", Title = "Jeu", Protected = true, MaskValue = 3, LauncherPath = file });
+            Process launcher = FakeAt(file);
+            var engine = new Engine(s, t, new Steam(root));
+            Equal(Kind.Protected, engine.Tick().Single(e => e.Exe == "lanceurbiblio.exe").Kind);
+            Equal(3UL, Mask(launcher)); Equal(LauncherState.Applied, engine.LauncherOf("jeubiblio.exe").State);
+            s.Delete("jeubiblio.exe"); engine.Tick();
+            Equal(t.All, Mask(launcher));
+            KillAll("lanceurbiblio");
+        }
+
+        private static void Test_classement_retrouve_apres_suppression_de_la_regle()
+        {
+            Topology t = Topology.Detect();
+            string root = FakeLibraries("steam-retour");
+            Manifest(root, 12, "Logiciel", "Logiciel");
+            RuleStore s = Store("retour-classement");
+            var engine = new Engine(s, t, new Steam(root));
+            Process app = FakeAt(Path.Combine(root, @"steamapps\common\Logiciel\logicielretour.exe"));
+            MainWindow ui = Ui(Watching(s, engine, new SteamLink(s, s.DataDirectory, null, () => false, id => false), t), Short("retour-classement", new FakePower()));
+            Part<CheckBox>(ui, "ShowAll").IsChecked = true;
+            ui.Update(engine.Tick());
+            ui.Select("logicielretour.exe");
+            Func<string> mode = () => Part<RadioButton>(ui, "ModeProtected").IsChecked == true ? "jeu" : "appli";
+            Equal("jeu", mode());
+            Part<RadioButton>(ui, "ModeNormal").IsChecked = true;
+            s.Save(new Rule { Exe = "logicielretour.exe", Title = "Logiciel", MaskValue = 3 });
+            ui.Update(engine.Tick());
+            Equal("appli", mode()); Equal(3UL, Mask(app));
+            Press(Part<Button>(ui, "Delete"));
+            Equal("jeu", mode()); Equal(t.All, Mask(app)); Equal("Règle supprimée, cœurs d'origine rendus.", Part<TextBlock>(ui, "Status").Text);
+            KillAll("logicielretour");
+            ui.Window.Close();
+        }
+
+        private static void Test_page_d_un_programme_range_avec_les_jeux()
+        {
+            Topology t = X3D();
+            var s = new RuleStore(Path.Combine(work, "page-biblio"), t);
+            var place = new GamePlace { Family = "steam", AppId = 431960, Title = "Wallpaper Engine" };
+            var programs = new List<ProgramEntry> { new ProgramEntry { Exe = "wallpaper64.exe", Title = "Wallpaper Engine", Kind = Kind.Protected, ByPlace = true, Place = place, Family = "steam", AppId = 431960, Count = 1, HasWindow = true },
+                new ProgramEntry { Exe = "autre.exe", Title = "Jeu Epic", Kind = Kind.Protected, ByPlace = true, Place = new GamePlace { Family = "epic" }, Family = "epic", Count = 1, HasWindow = true } };
+            MainWindow ui = Ui(Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, null, () => false, id => false), t), Short("page-biblio", new FakePower()));
+            ui.Update(programs);
+            Func<string> note = () => Part<TextBlock>(ui, "ModeNote").Text;
+            ui.Select("wallpaper64.exe");
+            Equal(true, Part<RadioButton>(ui, "ModeProtected").IsChecked); Equal(true, Part<RadioButton>(ui, "ViaSteam").IsChecked);
+            True(note().StartsWith("Il est rangé avec tes jeux Steam") && note().Contains("Si c'est un logiciel, choisis « Appli »"), note());
+            // L'utilisateur corrige : c'est un logiciel.
+            Equal(true, Part<RadioButton>(ui, "ModeNormal").IsEnabled);
+            Part<RadioButton>(ui, "ModeNormal").IsChecked = true;
+            True(!note().Contains("rangé avec"), note());
+            ui.Select("autre.exe");
+            Equal(true, Part<RadioButton>(ui, "ViaLauncher").IsChecked); True(note().StartsWith("Il est rangé avec tes jeux Epic Games"), note());
+
+            // Une règle pour un « Launcher.exe » sans rapport avec Rockstar s'exporte et se réimporte ; celle d'un vrai launcher reste refusée.
+            programs.Add(new ProgramEntry { Exe = "Launcher.exe", Title = "Launcher", Count = 1, HasWindow = true, File = @"D:\Outils\Launcher.exe" });
+            ui.Update(programs);
+            ui.Select("Launcher.exe");
+            Equal(@"Launcher.exe  ·  D:\Outils", Part<TextBlock>(ui, "DExe").Text); // plusieurs programmes ont ce nom : on dit lequel
+            Press(Part<Button>(ui, "Save"));
+            Equal(@"D:\Outils\Launcher.exe", s.Get("Launcher.exe").File);
+            string file = Path.Combine(work, "launcher-export.json");
+            RuleFile.Export(file, s.All().Concat(new[] { new Rule { Exe = "EpicGamesLauncher.exe", Title = "Epic", MaskValue = 3 }, new Rule { Exe = "autre.exe", Title = "Piégée", MaskValue = 3, File = @"\\serveur\autre.exe" } }), t);
+            List<ImportItem> plan = RuleFile.Read(file).Plan(new RuleStore(Path.Combine(work, "page-biblio-2"), t), t, exe => false);
+            Equal(@"Epic refusée, Launcher D:\Outils\Launcher.exe, Piégée refusée", string.Join(", ", plan.Select(i => i.Title + " " + (i.Rule == null ? "refusée" : i.Rule.File))));
+            ui.Window.Close();
+        }
+
+        // ---- Tout remettre comme avant ----
+
+        /// <summary>Un ProcessLight entier sur des dossiers d'essai, qu'on peut relancer.</summary>
+        private sealed class Bench
+        {
+            public readonly string Root;
+            public readonly FakePower Power = new FakePower();
+            public readonly DateTime Start = DateTime.UtcNow;
+            public bool SteamOpen;
+            public double Seconds;
+            public RuleStore Store;
+            public Engine Engine;
+            public SteamLink Link;
+            public Watch Watch;
+            public ShortThreads Short;
+            public Hotkeys Keys;
+            public AutoStart Startup;
+            public Reset Reset;
+            private readonly string name;
+
+            public Bench(string name, params string[] configs) { this.name = name; Root = FakeSteam("steam-" + name, configs); Reopen(); }
+
+            public void Reopen()
+            {
+                if (Keys != null) Keys.Dispose();
+                Topology t = Topology.Detect();
+                Store = TestProgram.Store(name);
+                Engine = new Engine(Store, t);
+                Link = new SteamLink(Store, Store.DataDirectory, Root, () => SteamOpen, id => id == 440);
+                Watch = Watching(Store, Engine, Link, t, () => Start.AddSeconds(Seconds));
+                Short = TestProgram.Short(name, Power);
+                Keys = new Hotkeys(Short, delegate { });
+                Startup = FakeStartup(Watch);
+                Reset = new Reset(Watch, Short, Keys, Startup, Desktop(Watch), () => Start.AddSeconds(Seconds));
+            }
+
+            /// <summary>Un passage, fenêtre fermée.</summary>
+            public bool Pass() { Watch.Pass(false); return Reset.Continue(); }
+            public ResetStep Step(string title) { return Reset.Look(Engine.Tick()).Single(s => s.Title == title); }
+            public string Options(int appId) { return new SteamConfigText(File.ReadAllText(Account(Root, 0))).Get(appId); }
+            public string Words { get { return string.Join(", ", Reset.Look(new ProgramEntry[0]).Select(s => s.Title + " : " + s.Word)); } }
+        }
+
+        private static void Test_tout_remettre_d_un_coup_quand_Steam_est_ferme()
+        {
+            ulong all = Topology.Detect().All;
+            var b = new Bench("remise", Config);
+            Process app = Fake("appliremise.exe", "--dormir 60"), launcher = Fake("lanceurremise.exe", "--dormir 60");
+            app.ProcessorAffinity = new IntPtr(0xF);
+            b.Store.Save(new Rule { Exe = "appliremise.exe", Title = "Appli", MaskValue = 3 });
+            b.Store.Save(new Rule { Exe = "jeusteamremise.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 });
+            b.Store.Save(new Rule { Exe = "jeuremise.exe", Title = "Jeu", Protected = true, MaskValue = 0xC, LauncherPath = Path.Combine(work, "lanceurremise.exe") });
+            b.Pass();
+            Equal(3UL, Mask(app)); Equal(0xCUL, Mask(launcher)); True(LaunchOptions.IsOurs(b.Options(730)), "Steam réglé");
+            b.Short.Apply(1); b.Power.Current = FakePower.High; b.Short.Apply(0); b.Keys.Enabled = true; b.Startup.Enabled = true;
+            string ours = Shortcut.Create(Desktop(b.Watch), "Jeu", b.Store.LaunchFile("jeuremise.exe"), Path.Combine(work, "lanceurremise.exe")), renamed = Path.Combine(Desktop(b.Watch), "renommé.lnk"), other = Shortcut.Create(Desktop(b.Watch), "Autre", Copy("appliremise.exe"), Copy("appliremise.exe"));
+            File.Copy(ours, renamed);
+
+            // Avant la confirmation : la liste de ce qui va changer, et rien d'autre.
+            List<ResetStep> plan = b.Reset.Look(b.Engine.Tick());
+            True(plan.All(s => s.State == ResetState.Planned && s.Word == ""), "tout est annoncé");
+            Equal("3 règles supprimées : Appli, Counter-Strike 2 et Jeu. Cœurs rendus tout de suite à Appli et Lanceurremise.", plan[0].Text);
+            Equal("Ligne de ProcessLight retirée des options de lancement pour Counter-Strike 2. Tes autres options restent.", plan[1].Text);
+            Equal("Valeurs d'origine remises : Automatique sur secteur, Préférer les processeurs efficaces sur batterie (mode «\u00A0Utilisation normale\u00A0»), Automatique (mode «\u00A0Performances élevées\u00A0»). Raccourcis Alt+V et Alt+X coupés.", plan[2].Text);
+            True(plan[3].Text.StartsWith("Supprimés : «\u00A0") && plan[3].Text.Contains("«\u00A0renommé\u00A0»") && !plan[3].Text.Contains("Autre"), plan[3].Text);
+            Equal("Désactivé en dernier, une fois le reste terminé.", plan[4].Text);
+            Equal(3UL, Mask(app)); Equal(3, b.Store.All().Count); Equal(0, b.Power.Plans[FakePower.High][0]); True(File.Exists(ours) && b.Startup.Registered && !b.Reset.Asked, "rien n'a changé");
+
+            b.Reset.Start(b.Engine.Tick());
+            Equal(true, b.Reset.Finished); Equal(false, b.Reset.Asked);
+            Equal(0xFUL, Mask(app)); Equal(all, Mask(launcher)); Equal(0, b.Store.All().Count);
+            Equal(Config, File.ReadAllText(Account(b.Root, 0))); // à l'octet près
+            Equal("5 4, 5 5", string.Join(", ", b.Power.Plans.Values.Select(v => v[0] + " " + v[1])));
+            Equal(false, b.Keys.Enabled); Equal(false, b.Short.WantsHotkeys); Equal(false, b.Startup.Registered);
+            Equal("Autre (ProcessLight).lnk", string.Join(", ", Directory.GetFiles(Desktop(b.Watch)).Select(Path.GetFileName))); True(File.Exists(other), "raccourci d'un autre programme");
+            Equal(RuleStore.LaunchScript(null, 0), File.ReadAllText(b.Store.LaunchFile("jeusteamremise.exe"))); // gardé, sans restriction
+            Equal("Règles et cœurs : Fait, Steam : Fait, Threads courts : Fait, Raccourcis du Bureau : Fait, Démarrage avec Windows : Fait", b.Words);
+            Equal("3 règles supprimées. Cœurs d'origine rendus à Appli et Lanceurremise.", b.Step("Règles et cœurs").Text);
+            Equal("Désactivé.", b.Step("Démarrage avec Windows").Text);
+            Equal(false, File.Exists(Path.Combine(b.Store.DataDirectory, "tout-remettre.json"))); Equal(false, b.Pass());
+
+            // L'utilisateur s'en resert : ce n'est plus terminé, et plus rien ne prétend l'être.
+            b.Store.Save(new Rule { Exe = "appliremise.exe", Title = "Appli", MaskValue = 3 });
+            Equal(ResetState.Planned, b.Step("Règles et cœurs").State); Equal(false, b.Reset.Finished); Equal(1, b.Store.All().Count);
+            b.Store.Delete("appliremise.exe"); b.Engine.Tick(); KillAll("appliremise"); KillAll("lanceurremise"); b.Keys.Dispose();
+        }
+
+        private static void Test_tout_remettre_attend_Steam_meme_apres_une_relance()
+        {
+            ulong all = Topology.Detect().All;
+            var b = new Bench("remise-attente", Config, Config);
+            string game = Copy("jeuattente.exe");
+            b.Store.Save(new Rule { Exe = "jeuattente.exe", Title = "Mon jeu", Protected = true, MaskValue = 3, AppId = 730 });
+            b.Pass(); b.Startup.Enabled = true; b.SteamOpen = true;
+            LaunchLikeSteam(b.Store, "jeuattente.exe", "\"" + game + "\" --dormir 60");
+            Process playing = WaitFor("jeuattente", 1);
+            Equal(3UL, Mask(playing));
+
+            b.Reset.Start(b.Engine.Tick());
+            Equal("Règles et cœurs : Fait, Steam : Reste, Threads courts : Rien à changer, Démarrage avec Windows : Reste", b.Words);
+            Equal("1 règle supprimée. Mon jeu est ouvert : il garde ses cœurs jusqu'à sa fermeture, car ProcessLight n'ouvre pas un jeu protégé.", b.Step("Règles et cœurs").Text);
+            Equal("Steam est ouvert. Dès qu'il se fermera, la ligne de ProcessLight sera retirée des options de lancement pour Mon jeu. D'ici là, ce jeu démarre avec tous ses cœurs.", b.Step("Steam").Text);
+            Equal(true, b.Reset.WaitsForSteam); Equal(false, b.Reset.Finished); Equal(true, b.Startup.Registered); Equal(3UL, Mask(playing));
+            KillAll("jeuattente");
+            Equal("1 règle supprimée.", b.Step("Règles et cœurs").Text);
+
+            // Relancé deux fois, avec Steam toujours ouvert : rien n'est oublié, rien n'est annoncé trop tôt.
+            for (int i = 0; i < 2; i++)
+            {
+                b.Reopen();
+                Equal(true, b.Reset.Asked); Equal(false, b.Pass()); Equal(true, b.Startup.Registered); Equal(0, b.Watch.Current.Count);
+                Equal("1 règle supprimée.", b.Step("Règles et cœurs").Text);
+                True(b.Step("Steam").Text.Contains(" pour Mon jeu."), "le nom du jeu est retenu, alors que sa règle n'existe plus");
+                True(LaunchOptions.IsOurs(b.Options(730)), "Steam appelle encore ProcessLight");
+                LaunchLikeSteam(b.Store, "jeuattente.exe", "\"" + game + "\" --dormir 60"); // et le jeu démarre
+                Equal(all, Mask(WaitFor("jeuattente", 1))); KillAll("jeuattente");
+            }
+            b.SteamOpen = false;
+            Equal(true, b.Pass()); Equal(false, b.Pass()); // annoncé une seule fois
+            Equal(Config, File.ReadAllText(Account(b.Root, 0))); Equal(Config, File.ReadAllText(Account(b.Root, 1)));
+            Equal(false, b.Startup.Registered); Equal("Règles et cœurs : Fait, Steam : Fait, Threads courts : Rien à changer, Démarrage avec Windows : Fait", b.Words);
+            b.Reopen(); Equal(false, b.Reset.Asked); Equal("Rien à changer", string.Join(", ", b.Reset.Look(new ProgramEntry[0]).Select(s => s.Word).Distinct()));
+            b.Keys.Dispose();
+        }
+
+        private static void Test_tout_remettre_montre_ce_qui_est_refuse_puis_le_reprend()
+        {
+            var b = new Bench("remise-refus", Config);
+            Process app = Fake("applirefusremise.exe", "--dormir 60");
+            b.Store.Save(new Rule { Exe = "applirefusremise.exe", Title = "Appli", MaskValue = 3 });
+            b.Pass(); b.Short.Apply(1); b.Startup.Enabled = true;
+            // La demande ne peut pas être notée : rien n'est touché.
+            string note = Path.Combine(b.Store.DataDirectory, "tout-remettre.json");
+            Directory.CreateDirectory(note + ".tmp");
+            Throws<UnauthorizedAccessException>(delegate { b.Reset.Start(b.Engine.Tick()); });
+            Equal(1, b.Store.All().Count); Equal(1, b.Power.Plans[FakePower.Balanced][0]); Equal(false, b.Reset.Asked); Equal(3UL, Mask(app));
+            Directory.Delete(note + ".tmp");
+
+            b.Power.Refuses = true; Refuse(app, true);
+            b.Reset.Start(b.Engine.Tick());
+            Equal("Règles et cœurs : Reste, Steam : Rien à changer, Threads courts : Bloqué, Démarrage avec Windows : Reste", b.Words);
+            Equal("Applirefusremise garde encore les cœurs de sa règle. Ferme-le, puis rouvre-le.", b.Step("Règles et cœurs").Text);
+            Equal(new System.ComponentModel.Win32Exception(5).Message, b.Step("Threads courts").Text);
+            b.Watch.Pass(false); True(b.Watch.Current.Single().Text.StartsWith("ProcessLight n'arrive pas à tout remettre comme avant : "), "le refus se voit aussi sur l'icône");
+            Equal(true, b.Startup.Registered);
+
+            b.Power.Refuses = false;
+            Equal(false, b.Pass()); Equal(1, b.Power.Plans[FakePower.Balanced][0]); // pas d'acharnement
+            b.Seconds = 31;
+            Equal(false, b.Pass()); Equal(5, b.Power.Plans[FakePower.Balanced][0]); Equal("Fait", b.Step("Threads courts").Word);
+            b.Watch.Pass(false); Equal(0, b.Watch.Current.Count);
+            KillAll("applirefusremise"); // il ne reste que ce programme : fermé, il rouvrira avec tous ses cœurs
+            Equal(true, b.Pass()); Equal(false, b.Startup.Registered);
+            b.Keys.Dispose();
+        }
+
+        private static void Test_tout_remettre_laisse_ce_qui_a_ete_regle_depuis()
+        {
+            var b = new Bench("remise-reprise", Config);
+            Action ask = delegate { b.SteamOpen = false; b.Store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 }); b.Pass(); b.Startup.Enabled = true; b.SteamOpen = true; b.Reset.Start(new ProgramEntry[0]); Equal(true, b.Reset.Asked); };
+            string note = Path.Combine(b.Store.DataDirectory, "tout-remettre.json");
+            // Une nouvelle règle, même après une relance : l'utilisateur continue avec ProcessLight.
+            ask(); b.Reopen();
+            b.Store.Save(new Rule { Exe = "nouvelle.exe", Title = "Nouvelle", MaskValue = 3 });
+            b.SteamOpen = false; Equal(false, b.Pass());
+            Equal(false, b.Reset.Asked); Equal("nouvelle.exe", b.Store.All().Single().Exe); Equal(true, b.Startup.Registered); Equal(false, File.Exists(note));
+            b.Store.Delete("nouvelle.exe");
+            // Les threads courts réglés à nouveau : ce choix reste.
+            ask(); b.Short.Apply(2); b.SteamOpen = false;
+            Equal(false, b.Pass()); Equal(false, b.Reset.Asked); Equal(2, b.Power.Plans[FakePower.Balanced][0]); Equal(true, b.Startup.Registered);
+            b.Short.Restore();
+            // Coupé juste après la confirmation, avant d'avoir rien supprimé : ProcessLight reprend. Sauf si une règle est plus récente.
+            b.Store.Save(new Rule { Exe = "ancienne.exe", Title = "Ancienne", MaskValue = 3 });
+            string cut = "{\"Asked\":" + DateTime.UtcNow.Ticks + ",\"Facts\":{\"demarrage\":\"Désactivé.\"},\"OpenGames\":{}}";
+            File.WriteAllText(note, cut); Thread.Sleep(20);
+            b.Store.Save(new Rule { Exe = "recente.exe", Title = "Récente", MaskValue = 3 });
+            b.Reopen(); Equal(false, b.Pass()); Equal(2, b.Store.All().Count); Equal(false, b.Reset.Asked);
+            b.Store.Delete("recente.exe"); File.WriteAllText(note, cut);
+            b.Reopen(); Equal(true, b.Pass()); Equal(0, b.Store.All().Count); Equal(false, b.Startup.Registered);
+            // Demande abîmée : abandonnée, dite, et rien n'est supprimé.
+            b.Store.Save(new Rule { Exe = "ancienne.exe", Title = "Ancienne", MaskValue = 3 });
+            File.WriteAllText(note, "{\"Asked\":");
+            b.Reopen(); Equal(false, b.Reset.Asked); Equal(1, b.Store.All().Count);
+            True(b.Watch.Errors.Single().Text.Contains("elle est abandonnée"), "demande illisible signalée");
+            b.Keys.Dispose();
+        }
+
+        private static void Test_tout_remettre_cite_les_lignes_a_effacer_a_la_main()
+        {
+            var b = new Bench("remise-main", Config);
+            b.Store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 });
+            string ours = b.Store.LaunchFile("cs2.exe"), account = Account(b.Root, 0), shortcuts = Path.Combine(Path.GetDirectoryName(account), "shortcuts.vdf");
+            // Sans guillemets, notre ligne n'est pas reconnue ; et un jeu ajouté à la main n'est pas dans localconfig.vdf.
+            File.WriteAllText(account, new SteamConfigText(Config).With(new Dictionary<int, string> { { 440, ours + " %command%" } }));
+            Func<string, string, string> entry = (name, options) => "\x00" + "0\x00\x02" + "appid\x00\x01\x02\x03\x04\x01" + "AppName\x00" + name + "\x00\x01" + "Exe\x00\"C:\\jeu.exe\"\x00\x01" + "LaunchOptions\x00" + options + "\x00\x02" + "IsHidden\x00\x00\x00\x00\x00\x08";
+            File.WriteAllText(shortcuts, "\x00shortcuts\x00" + entry("Émulateur", b.Store.SteamLine("cs2.exe")) + entry("Sans rapport", "-plein") + "\x08\x08");
+            b.Reset.Start(new ProgramEntry[0]);
+            Equal(false, b.Reset.Finished);
+            Equal("À faire à la main dans Steam pour le jeu n° 440 et Émulateur : clic droit, Propriétés, Options de lancement, puis efface la ligne de ProcessLight.", b.Step("Steam").Text);
+            Equal(false, b.Reset.WaitsForSteam); // redémarrer Steam n'y changerait rien
+            DateTime written = File.GetLastWriteTimeUtc(account);
+            b.Pass(); b.Pass();
+            Equal(written, File.GetLastWriteTimeUtc(account)); // et on ne réécrit pas son fichier en boucle
+
+            File.WriteAllText(account, Config); Equal(false, b.Pass());
+            File.Delete(shortcuts); Equal(true, b.Pass());
+            b.Keys.Dispose();
+        }
+
+        private static void Test_valeurs_d_origine_perdues_signalees()
+        {
+            var b = new Bench("remise-perdue", Config);
+            File.WriteAllText(Path.Combine(b.Store.DataDirectory, "threads-courts.json"), "{\"Originals\":");
+            for (int i = 0; i < 2; i++) // encore vrai après une relance
+            {
+                b.Reopen();
+                ResetStep step = b.Step("Threads courts");
+                Equal("Perdu", step.Word); True(step.Text.Contains("ne sait plus quoi remettre") && step.Text.Contains("«\u00A0Automatique\u00A0»"), step.Text);
+            }
+            b.Keys.Dispose();
+        }
+
+        private static void Test_Steam_d_essai_ferme_nettoye_et_rouvert()
+        {
+            var b = new Bench("remise-redemarre", Config);
+            string exe = Path.Combine(b.Root, "steam.exe");
+            var steam = new Steam(b.Root);
+            Equal(false, steam.IsRunning());
+            Process open = FakeAt(exe, "--dormir 60"), elsewhere = Fake("steam.exe", "--dormir 60");
+            Equal(true, steam.IsRunning());
+            bool closed = false;
+            steam.RestartAround(delegate { closed = !steam.IsRunning(); });
+            Equal(true, closed); Equal(true, open.HasExited); Equal(false, elsewhere.HasExited); // un autre steam.exe n'est pas concerné
+            for (int i = 0; i < 100 && !steam.IsRunning(); i++) Thread.Sleep(50);
+            Equal(true, steam.IsRunning());
+            KillAll("steam"); b.Keys.Dispose();
+            Throws<IOException>(delegate { new Steam(Path.Combine(work, "steam-absent")).RestartAround(delegate { }); });
+        }
+
+        private static void Test_page_tout_remettre()
+        {
+            SynchronizationContext before = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext()); // comme dans l'appli, où la boucle de messages s'en charge
+            try { CheckResetPage(); }
+            finally { SynchronizationContext.SetSynchronizationContext(before); }
+        }
+
+        private static void CheckResetPage()
+        {
+            var b = new Bench("remise-page", Config);
+            b.Store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 });
+            b.Pass(); b.Startup.Enabled = true; b.SteamOpen = true;
+            MainWindow ui = Ui(b.Watch, b.Short);
+            Func<string, bool> visible = name => Part<FrameworkElement>(ui, name).Visibility == Visibility.Visible;
+            Func<string, string> text = name => Part<TextBlock>(ui, name).Text;
+            Func<string> list = () => string.Join(", ", ((List<ResetStep>)Part<ItemsControl>(ui, "ResetList").ItemsSource).Select(s => s.Word));
+            ui.Update(new List<ProgramEntry>());
+            Part<RadioButton>(ui, "NavSettings").IsChecked = true;
+            Equal("Tout remettre comme avant…", Part<Button>(ui, "OpenReset").Content);
+
+            // Annuler ne change rien.
+            Press(Part<Button>(ui, "OpenReset"));
+            True(visible("ResetPane") && !visible("SettingsList") && visible("ResetExportCard") && visible("ResetConfirm") && !visible("ResetDoneCard") && !visible("ResetSteamCard"), "page de confirmation");
+            Equal(", , Rien à changer, ", list()); True(text("ResetLead").Contains("Rien n'est fait avant que tu confirmes"), text("ResetLead"));
+            Press(Part<Button>(ui, "ResetBack"));
+            True(!visible("ResetPane") && visible("SettingsList") && b.Store.All().Count == 1 && !b.Reset.Asked, "rien n'a changé");
+
+            Press(Part<Button>(ui, "OpenReset")); Press(Part<Button>(ui, "ResetConfirm"));
+            Equal("Fait, Reste, Rien à changer, Reste", list()); Equal(0, b.Store.All().Count);
+            True(visible("ResetSteamCard") && !visible("ResetExportCard") && !visible("ResetDoneCard") && !visible("ResetConfirm"), "Steam ouvert : redémarrage proposé, suppression pas encore annoncée");
+            Equal("Retour", Part<Button>(ui, "ResetBack").Content); True(text("ResetLead").StartsWith("Il reste 2 étapes."), text("ResetLead"));
+            Press(Part<Button>(ui, "ResetSteam")); // ce faux Steam n'a pas de programme à redémarrer
+            for (int i = 0; i < 100 && !text("ResetStatus").StartsWith("Impossible"); i++) { Settle(ui); Thread.Sleep(20); }
+            True(text("ResetStatus").StartsWith("Impossible : Steam est introuvable") && Part<Button>(ui, "ResetSteam").IsEnabled, text("ResetStatus"));
+            Press(Part<Button>(ui, "ResetBack")); Equal("Voir ce qui reste", Part<Button>(ui, "OpenReset").Content);
+
+            // Steam se ferme : la suppression n'est annoncée que maintenant, avec les vrais emplacements.
+            b.SteamOpen = false; b.Watch.Pass(true);
+            Equal(true, ResetOf(ui).Continue());
+            ui.OpenReset(); ui.Update(new List<ProgramEntry>());
+            Equal("Fait, Fait, Rien à changer, Fait", list()); True(visible("ResetDoneCard") && !visible("ResetSteamCard") && !visible("ResetExportCard"), "terminé");
+            True(text("ResetDoneText").Contains(self) && text("ResetDoneText").Contains(b.Store.DataDirectory), text("ResetDoneText"));
+            Equal(false, Part<CheckBox>(ui, "AutoStart").IsChecked);
+            int quits = 0; ui.Quit += delegate { quits++; };
+            Press(Part<Button>(ui, "ResetQuit")); Equal(1, quits);
+            // Une règle importée entre-temps : la carte disparaît.
+            b.Store.Save(new Rule { Exe = "appli.exe", Title = "Appli", MaskValue = 3 }); ui.Update(new List<ProgramEntry>());
+            Equal(false, visible("ResetDoneCard")); Equal(true, visible("ResetConfirm"));
+            // Une alerte sur ProcessLight lui-même mène à « Ce qui ne marche pas », que cette page cachait.
+            ui.Open(new Alert { Title = "ProcessLight", Text = "essai", Key = "etat|essai" });
+            True(visible("SettingsList") && !visible("ResetPane"), "liste des problèmes");
+            ui.Window.Close(); b.Keys.Dispose();
         }
 
         // ---- Garde-fou ----
@@ -838,7 +1458,7 @@ namespace ProcessLight.Tests
             s.Save(rule);
             var link = new SteamLink(s, Path.Combine(work, "casse"), root, () => false, id => true);
             link.Sync();
-            Equal(SteamLinkState.Manual, link.StateOf(rule));
+            Equal(SteamLinkState.Failed, link.StateOf(rule)); True(link.LastError != null, "raison donnée");
             Equal(broken, File.ReadAllText(Account(root, 0)));
 
             root = FakeSteam("steam-verrou", Config);
@@ -849,6 +1469,484 @@ namespace ProcessLight.Tests
             File.SetAttributes(Account(root, 0), FileAttributes.Normal);
             True(link.LastError != null || File.ReadAllText(Account(root, 0)) != Config, "erreur signalée ou réglage fait");
             True(Directory.GetFiles(Path.Combine(work, "casse", "sauvegarde-steam")).Length <= 1, "pas d'essais en boucle");
+        }
+
+        // ---- Erreurs ----
+
+        /// <summary>Interdit ou permet à nouveau la lecture d'un fichier, comme le ferait un mauvais réglage de droits.</summary>
+        private static void Deny(string path, bool deny)
+        {
+            FileSecurity rights = File.GetAccessControl(path);
+            var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User, FileSystemRights.ReadData, AccessControlType.Deny);
+            if (deny) rights.AddAccessRule(rule); else rights.RemoveAccessRule(rule);
+            File.SetAccessControl(path, rights);
+        }
+
+        /// <summary>
+        /// Rôle du vrai ProcessLight. Des fichiers signal le commandent : « .panne » provoque une erreur dans la fenêtre, « .grave » une erreur
+        /// hors de portée, et le signal lui-même le ferme comme « Quitter ». Ses messages vont dans « .messages » au lieu de bloquer.
+        /// </summary>
+        private static int RunRealApp(string signal, string[] args)
+        {
+            Program.Tell = delegate(string text, bool retry) { File.AppendAllText(signal + ".messages", text + "\r\n"); return false; };
+            new Thread(delegate()
+            {
+                for (bool broken = false; !File.Exists(signal); Thread.Sleep(50))
+                {
+                    if (File.Exists(signal + ".grave")) throw new InvalidOperationException("panne grave");
+                    if (broken || !File.Exists(signal + ".panne")) continue;
+                    broken = true;
+                    Application.Current.Dispatcher.BeginInvoke(new Action(delegate { throw new InvalidOperationException("panne d'essai"); }));
+                }
+                Application.Current.Dispatcher.Invoke(new Action(Application.Current.Shutdown));
+            }) { IsBackground = true }.Start();
+            return Program.Main(args);
+        }
+
+        /// <summary>Le vrai ProcessLight, sans fenêtre, sur les dossiers d'essai de ce test.</summary>
+        private static Process RealApp(string data, string steam, out string signal)
+        {
+            signal = Path.Combine(work, "signal-" + Path.GetFileName(data));
+            Process p = Spawn(self, "--appli \"" + signal + "\" --fond --donnees \"" + data + "\" --steam \"" + steam + "\" --maj http://127.0.0.1:9/");
+            started.Add(p);
+            return p;
+        }
+
+        private static void Quit(Process light, string signal)
+        {
+            File.WriteAllText(signal, "");
+            True(light.WaitForExit(10000), "ProcessLight se ferme quand on le lui demande");
+            Equal(0, light.ExitCode);
+        }
+
+        /// <summary>Attend que ce ProcessLight ait donné ces cœurs à l'appli ; échoue tout de suite s'il s'est fermé.</summary>
+        private static void WaitMask(Process app, ulong mask, Process light)
+        {
+            for (int i = 0; i < 300 && Mask(app) != mask; i++)
+            {
+                if (light.WaitForExit(50)) throw new Exception("ProcessLight s'est fermé tout seul, code 0x" + light.ExitCode.ToString("X8"));
+            }
+            Equal(mask, Mask(app));
+        }
+
+        private static void Test_fichier_Steam_refuse_n_arrete_pas_ProcessLight()
+        {
+            string data = Path.Combine(work, "steam-refuse-donnees"), root = FakeSteam("steam-refuse", Config), stop;
+            RuleStore s = Store("steam-refuse-donnees");
+            s.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 1, AppId = 730 });
+            s.Save(new Rule { Exe = "applisurvie.exe", Title = "Appli", MaskValue = 3 });
+            Deny(Account(root, 0), true);
+            Process app = Fake("applisurvie.exe", "--dormir 60"), light = RealApp(data, root, out stop);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                // Réglée au premier passage, puis corrigée aux suivants : la surveillance continue.
+                WaitMask(app, 3, light);
+                app.ProcessorAffinity = new IntPtr((long)Topology.Detect().All);
+            }
+            WaitMask(app, 3, light);
+            Quit(light, stop);
+            Equal(false, File.Exists(Path.Combine(data, "journal.txt"))); // prévu, donc montré à l'écran, pas noté comme imprévu
+        }
+
+        private static void Test_erreur_imprevue_notee_sans_fermer_ProcessLight()
+        {
+            string data = Path.Combine(work, "imprevu-donnees"), journal = Path.Combine(data, "journal.txt"), signal;
+            RuleStore s = Store("imprevu-donnees");
+            s.Save(new Rule { Exe = "appliimprevu.exe", Title = "Appli", MaskValue = 3 });
+            Process app = Fake("appliimprevu.exe", "--dormir 60"), light = RealApp(data, work, out signal);
+            WaitMask(app, 3, light);
+            File.WriteAllText(signal + ".panne", "");
+            for (int i = 0; i < 100 && !File.Exists(journal); i++) Thread.Sleep(50);
+            True(File.ReadAllText(journal).Contains("Erreur imprévue pendant l'affichage : panne d'essai"), "erreur notée");
+            app.ProcessorAffinity = new IntPtr((long)Topology.Detect().All);
+            WaitMask(app, 3, light); // la surveillance continue
+            Equal(false, File.Exists(signal + ".messages"));
+
+            // Une erreur qui l'oblige à se fermer : il dit pourquoi, au lieu de disparaître.
+            File.WriteAllText(signal + ".grave", "");
+            True(light.WaitForExit(10000), "fermé");
+            Equal(1, light.ExitCode);
+            True(File.ReadAllText(signal + ".messages").Contains("ProcessLight doit se fermer. Erreur imprévue pendant l'exécution : panne grave"), "raison donnée");
+            True(File.ReadAllText(journal).Contains("panne grave"), "notée aussi");
+        }
+
+        private static void Test_regles_interdites_au_demarrage_ProcessLight_dit_pourquoi()
+        {
+            string data = Path.Combine(work, "interdites-donnees"), signal;
+            Store("interdites-donnees").Save(new Rule { Exe = "appli.exe", Title = "Appli", MaskValue = 3 });
+            string rules = Path.Combine(data, "regles.json"), before = File.ReadAllText(rules);
+            Deny(rules, true);
+            Process light = RealApp(data, work, out signal);
+            True(light.WaitForExit(15000), "ProcessLight ne tourne pas sans règles");
+            Equal(1, light.ExitCode);
+            True(File.ReadAllText(signal + ".messages").StartsWith("ProcessLight ne peut pas démarrer sans tes règles"), "raison donnée");
+            Deny(rules, false);
+            Equal(before, File.ReadAllText(rules)); // rien d'écrasé
+        }
+
+        private static void Test_un_passage_rate_n_arrete_pas_la_surveillance()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s = Store("passage");
+            s.Save(new Rule { Exe = "applipassage.exe", Title = "Appli", MaskValue = 3 });
+            s.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 1, AppId = 730 });
+            Process app = Fake("applipassage.exe", "--dormir 30");
+            bool broken = true;
+            var link = new SteamLink(s, s.DataDirectory, FakeSteam("steam-passage", Config), delegate { if (broken) throw new InvalidOperationException("imprévu"); return false; }, id => true);
+            Watch watch = Watching(s, new Engine(s, t), link, t);
+
+            List<ProgramEntry> programs = watch.Pass(false);
+            Equal(3UL, Mask(app)); // Steam a échoué, les applis sont quand même réglées
+            True(programs.Any(p => p.Exe == "applipassage.exe"), "programmes lus");
+            Alert error = watch.News.Single();
+            True(error.Text.StartsWith("Erreur imprévue pendant le réglage de Steam : imprévu"), error.Text);
+            True(File.ReadAllText(watch.Journal.File).Contains("InvalidOperationException"), "détail dans le journal");
+
+            watch.Pass(false);
+            Equal(0, watch.News.Count); Equal(2, watch.Journal.Entries.Single().Count); // la même erreur ne prévient qu'une fois
+            Equal(1, watch.Current.Count);
+            broken = false;
+            watch.Journal.Clear();
+            watch.Pass(false);
+            Equal(SteamLinkState.Ready, link.StateOf(s.Get("cs2.exe"))); Equal(0, watch.Current.Count);
+        }
+
+        private static void Test_journal_limite_et_sans_echec()
+        {
+            string folder = Path.Combine(work, "journal");
+            var journal = new Journal(folder);
+            Equal(false, Directory.Exists(folder)); // rien à noter, rien d'écrit
+            for (int i = 0; i < 100; i++) journal.Add("un essai", new InvalidOperationException("erreur " + i)); // même endroit, même type : une seule erreur
+            Equal(1, journal.Entries.Count); Equal(100, journal.Entries[0].Count); Equal("Erreur imprévue pendant un essai : erreur 99", journal.Entries[0].Text);
+            True(File.ReadAllText(journal.File).Length < 2000, "les répétitions ne remplissent pas le fichier");
+
+            for (int i = 0; i < 120; i++) journal.Add("l'essai " + i, new InvalidOperationException(new string('é', 3000)));
+            True(new FileInfo(journal.File).Length <= Journal.MaxBytes, "taille limitée");
+            string text = File.ReadAllText(journal.File);
+            True(text.Contains("l'essai 119 ") && !text.Contains("l'essai 0 "), "les plus récentes sont gardées");
+            True(Regex.IsMatch(text, @"^\d\d/\d\d/\d{4} "), "commence par une erreur entière");
+            True(journal.Entries.Count <= 20, "mémoire limitée");
+
+            // Impossible d'écrire : l'erreur reste à l'écran, et le problème du journal s'y ajoute.
+            Deny(journal.File, true);
+            journal.Add("la suite", new InvalidOperationException("après"));
+            True(journal.WriteError != null, "échec d'écriture signalé"); Equal("Erreur imprévue pendant la suite : après", journal.Entries.Last().Text);
+            Deny(journal.File, false);
+        }
+
+        private static void Test_fichier_Steam_refuse_puis_rendu()
+        {
+            string root = FakeSteam("steam-rendu", Config);
+            RuleStore s = Store("steam-rendu-donnees");
+            var rule = new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 1, AppId = 730 };
+            Deny(Account(root, 0), true);
+            var link = new SteamLink(s, s.DataDirectory, root, () => false, id => true);
+            Equal(false, link.HasWork); Equal(null, link.LastError); // aucune règle Steam : ses fichiers ne sont même pas lus
+            s.Save(rule);
+            Equal(false, link.Sync());
+            Equal(SteamLinkState.Failed, link.StateOf(rule));
+            True(link.LastError.Contains("localconfig.vdf"), "raison : " + link.LastError);
+            Proof proof = Proof.Of(rule, new ProgramEntry { Exe = "cs2.exe" }, null, null, link.StateOf(rule), Topology.Detect());
+            Equal(Verdict.Problem, proof.Verdict); Equal("Bloqué", proof.Word);
+
+            // Droits rendus : la date du fichier n'a pas changé, mais ProcessLight réessaie tout seul.
+            Deny(Account(root, 0), false);
+            for (int i = 0; i < 60 && !link.Sync(); i++) Thread.Sleep(100);
+            Equal(SteamLinkState.Ready, link.StateOf(rule)); Equal(null, link.LastError);
+
+            // Lisible, mais Windows refuse de l'écrire.
+            s.Delete("cs2.exe");
+            File.SetAttributes(Account(root, 0), FileAttributes.ReadOnly);
+            Equal(false, link.Sync()); True(link.LastError != null && link.HasWork, "refus d'écriture signalé");
+            File.SetAttributes(Account(root, 0), FileAttributes.Normal);
+        }
+
+        private static void Test_regle_refusee_par_le_disque_ne_change_rien()
+        {
+            RuleStore s = Store("tout-ou-rien");
+            s.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 1, AppId = 730 });
+            string script = File.ReadAllText(s.LaunchFile("cs2.exe")), rules = Path.Combine(s.DataDirectory, "regles.json");
+            File.SetAttributes(rules, FileAttributes.ReadOnly);
+            Throws<UnauthorizedAccessException>(() => s.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 2, AppId = 730 }));
+            Throws<UnauthorizedAccessException>(() => s.Delete("cs2.exe"));
+            Throws<UnauthorizedAccessException>(() => s.Save(new Rule { Exe = "autre.exe", Title = "Autre", MaskValue = 2 }));
+            Equal(1UL, s.Get("cs2.exe").MaskValue); Equal(1, s.All().Count); Equal(script, File.ReadAllText(s.LaunchFile("cs2.exe")));
+            File.SetAttributes(rules, FileAttributes.Normal);
+
+            // Au démarrage, un fichier de lancement refusé n'empêche rien : il est signalé, puis réécrit dès que possible.
+            File.WriteAllText(s.LaunchFile("cs2.exe"), "vieux");
+            File.SetAttributes(s.LaunchFile("cs2.exe"), FileAttributes.ReadOnly);
+            s = Store("tout-ou-rien");
+            Equal("cs2.exe", s.LaunchErrors.Single().Key);
+            File.SetAttributes(s.LaunchFile("cs2.exe"), FileAttributes.Normal);
+            s.RetryLaunchFiles();
+            Equal(0, s.LaunchErrors.Count); Equal(script, File.ReadAllText(s.LaunchFile("cs2.exe")));
+        }
+
+        private static void Test_fichiers_prives_interdits_rien_d_ecrase()
+        {
+            // Cœurs d'origine : illisibles au démarrage, retrouvés dès que le fichier se rouvre.
+            string folder = Path.Combine(work, "prives");
+            Directory.CreateDirectory(folder);
+            var a = new ProcInfo { Pid = 4, CreateTime = 10, Name = "a.exe" };
+            var b = new ProcInfo { Pid = 8, CreateTime = 20, Name = "b.exe" };
+            var notes = new Originals(folder);
+            notes.Add(a, 0xF0, 3); notes.Save();
+            string file = Path.Combine(folder, "coeurs-origine.json");
+            Deny(file, true);
+            notes = new Originals(folder);
+            True(notes.LastError != null && notes.Of(a) == null, "refus signalé");
+            notes.Add(b, 0xF, 3); notes.Add(a, 0, 3); notes.Save();
+            Deny(file, false);
+            notes.Save();
+            Equal(null, notes.LastError);
+            Equal(0xF0UL, new Originals(folder).Of(a).OriginalMask); Equal(0xFUL, new Originals(folder).Of(b).OriginalMask);
+
+            // Threads courts : la valeur d'origine n'est jamais remplacée par la valeur en cours.
+            var power = new FakePower();
+            Short("prives", power).Apply(0);
+            file = Path.Combine(folder, "threads-courts.json");
+            Deny(file, true);
+            ShortThreads s = Short("prives", power);
+            Equal("Illisible", Proof.OfShortThreads(s).Word); Equal(false, s.CanRestore);
+            Throws<UnauthorizedAccessException>(() => s.Apply(1));
+            Equal("0 0", string.Join(" ", power.Plans[FakePower.Balanced]));
+            Deny(file, false);
+            s.Apply(1); s.Restore();
+            Equal("5 4", string.Join(" ", power.Plans[FakePower.Balanced]));
+
+            power.Refusal = "Accès refusé"; // Windows connaît le réglage mais ne le donne pas : ce n'est pas « Absent »
+            Equal("Illisible", Proof.OfShortThreads(s).Word); Equal("Accès refusé", Proof.OfShortThreads(s).Next);
+        }
+
+        private static void Test_problemes_visibles_dans_les_reglages()
+        {
+            Topology t = X3D();
+            RuleStore store = new RuleStore(Path.Combine(work, "problemes"), t);
+            var rule = new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 1, AppId = 730 };
+            store.Save(rule);
+            string root = FakeSteam("steam-problemes", Config);
+            Deny(Account(root, 0), true);
+            var link = new SteamLink(store, store.DataDirectory, root, () => false, id => true);
+            Watch watch = Watching(store, new Engine(store, t), link, t);
+            MainWindow ui = Ui(watch, Short("problemes", new FakePower()));
+            Func<List<string>> shown = () => ((IEnumerable<string>)Part<ItemsControl>(ui, "ProblemList").ItemsSource).ToList();
+            var none = new List<ProgramEntry>();
+            link.Sync();
+            ui.Update(none);
+            Equal(Visibility.Visible, Part<FrameworkElement>(ui, "SettingsAlert").Visibility); Equal(Visibility.Visible, Part<FrameworkElement>(ui, "ProblemCard").Visibility);
+            True(shown().Single().StartsWith("ProcessLight n'arrive pas à régler Steam : "), shown().Single());
+            Equal(Visibility.Collapsed, Part<FrameworkElement>(ui, "JournalPane").Visibility); // rien d'imprévu, donc rien dans le journal
+
+            // La page du jeu dit la même chose, et donne la marche à suivre.
+            Part<RadioButton>(ui, "TabRules").IsChecked = true;
+            ui.Select("cs2.exe");
+            Equal("Bloqué", Part<TextBlock>(ui, "ProofWord").Text); Equal(Visibility.Visible, Part<FrameworkElement>(ui, "ManualPane").Visibility);
+            True(Part<TextBlock>(ui, "SteamState").Text.Contains(link.LastError), "raison affichée");
+
+            watch.Journal.Add("un essai", new InvalidOperationException("panne"));
+            ui.Update(null); // lecture des programmes ratée : l'écran garde les derniers connus
+            Equal(2, shown().Count); Equal(Visibility.Visible, Part<FrameworkElement>(ui, "JournalPane").Visibility);
+            Press(Part<Button>(ui, "JournalSeen"));
+            Equal(1, shown().Count); // vu, l'imprévu s'en va ; ce qui ne marche toujours pas reste
+            Deny(Account(root, 0), false);
+            for (int i = 0; i < 60 && !link.Sync(); i++) Thread.Sleep(100);
+            ui.Update(none);
+            Equal(Visibility.Collapsed, Part<FrameworkElement>(ui, "SettingsAlert").Visibility); Equal(Visibility.Collapsed, Part<FrameworkElement>(ui, "ProblemCard").Visibility);
+            ui.Window.Close();
+        }
+
+        private static void Test_demarrage_avec_Windows_refuse_ou_repris()
+        {
+            string path = RunKey + "\\demarrage";
+            var startup = new AutoStart("ProcessLight", "\"essai.exe\" --fond", path);
+            var trial = new AutoStart("ProcessLight.essai", "\"essai.exe\" --fond \"--donnees\" \"x\"", path);
+            Equal(false, startup.Enabled);
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(path)) key.SetValue("Winlight", "vieux");
+            startup.TakeOver("Winlight");
+            Equal(true, startup.Enabled); Equal(false, trial.Enabled);
+            trial.Enabled = true; trial.Enabled = false;
+            Equal(true, startup.Enabled); // une copie d'essai ne touche pas à l'inscription habituelle
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(path)) Equal("ProcessLight", string.Join(",", key.GetValueNames()));
+
+            // Refusé par Windows : l'interrupteur montre ce qui est vraiment en place, et la raison.
+            Topology t = X3D();
+            RuleStore store = new RuleStore(Path.Combine(work, "demarrage"), t);
+            MainWindow ui = Ui(Watching(store, new Engine(store, t), new SteamLink(store, work, null, () => false, id => false), t), Short("demarrage", new FakePower()));
+            CheckBox toggle = Part<CheckBox>(ui, "AutoStart");
+            Action<bool> refuse = delegate(bool deny)
+            {
+                var rule = new RegistryAccessRule(WindowsIdentity.GetCurrent().User, RegistryRights.SetValue, AccessControlType.Deny);
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ChangePermissions | RegistryRights.ReadPermissions))
+                {
+                    RegistrySecurity rights = key.GetAccessControl();
+                    if (deny) rights.AddAccessRule(rule); else rights.RemoveAccessRule(rule);
+                    key.SetAccessControl(rights);
+                }
+            };
+            refuse(true);
+            toggle.IsChecked = false;
+            Equal(true, toggle.IsChecked == true); Equal(Visibility.Visible, Part<TextBlock>(ui, "AutoStartProblem").Visibility);
+            refuse(false);
+            toggle.IsChecked = false;
+            Equal(false, toggle.IsChecked == true); Equal(Visibility.Collapsed, Part<TextBlock>(ui, "AutoStartProblem").Visibility); Equal(false, startup.Enabled);
+            ui.Window.Close();
+        }
+
+        // ---- Alertes ----
+
+        private static void Test_alerte_une_seule_fois_par_probleme()
+        {
+            Directory.CreateDirectory(Path.Combine(work, "alertes"));
+            var alerts = new Alerts(Path.Combine(work, "alertes"));
+            DateTime start = new DateTime(2026, 1, 1);
+            var state = new List<Alert> { new Alert { Key = "sujet|souci" } };
+            var none = new List<Alert>();
+            var unknown = new string[0];
+            Func<double, List<Alert>, int> look = (seconds, now) => alerts.Look(now, unknown, start.AddSeconds(seconds)).Count;
+            Equal(0, look(0, state)); Equal(0, look(3, none)); // passager : pas annoncé
+            Equal(0, look(10, state)); Equal(1, look(16, state));
+            for (int i = 0; i < 50; i++) Equal(0, look(20 + i * 3, state)); // il dure : pas répété
+            Equal(0, look(200, none)); Equal(0, look(210, state)); Equal(0, look(220, state)); // il va et vient : le même
+            unknown = new[] { "sujet|" };
+            Equal(0, look(300, none)); Equal(0, look(3000, none)); // programme fermé : rien ne dit que c'est réglé
+            unknown = new string[0];
+            Equal(0, look(3010, state)); Equal(0, look(3020, state));
+            alerts = new Alerts(Path.Combine(work, "alertes"));
+            Equal(0, look(3030, state)); Equal(0, look(3040, state)); // ProcessLight relancé : déjà annoncé
+            Equal(0, look(3050, none)); Equal(0, look(3050 + Alerts.Settled.TotalSeconds, none));
+            Equal(0, look(3500, state)); Equal(1, look(3506, state)); // réglé, puis revenu : nouveau
+            Equal(1, look(3507, new List<Alert> { new Alert { Key = "erreur|x", Certain = true } })); // déjà arrivé : annoncé tout de suite
+
+            // Windows refuse les textes trop longs pour l'icône.
+            var many = Enumerable.Range(0, 12).Select(i => new Alert { Title = "Programme " + i, Text = new string('x', 100) }).ToList();
+            Equal("ProcessLight : 12 problèmes", Tray.Hint(many)); Equal("ProcessLight", Tray.Hint(none));
+            True(Tray.BalloonTitle(many).Length <= 63 && Tray.BalloonText(many).Length <= 255, "textes assez courts");
+
+            // Le point rouge, à toutes les tailles que Windows peut demander : seul un coin de l'icône change.
+            foreach (int size in new[] { 16, 20, 24, 28, 32, 40, 48 })
+                using (System.Drawing.Icon plain = Tray.Draw(size, false), dotted = Tray.Draw(size, true))
+                using (System.Drawing.Bitmap a = plain.ToBitmap(), b = dotted.ToBitmap())
+                {
+                    int w = a.Width;
+                    Equal(System.Drawing.Color.FromArgb(28, 31, 37).ToArgb(), a.GetPixel(w * 7 / 8, w / 8 + 1).ToArgb());
+                    Equal(System.Drawing.Color.FromArgb(0xFF, 0x4D, 0x3A).ToArgb(), b.GetPixel(w * 11 / 16, w * 5 / 16).ToArgb());
+                    Equal(a.GetPixel(w / 4, w / 2).ToArgb(), b.GetPixel(w / 4, w / 2).ToArgb()); Equal(a.GetPixel(w * 3 / 4, w * 11 / 16).ToArgb(), b.GetPixel(w * 3 / 4, w * 11 / 16).ToArgb());
+                }
+        }
+
+        private static void Test_regle_suspendue_signalee_fenetre_fermee()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s = Store("alerte-steam");
+            s.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 1, AppId = 730 });
+            s.Import(new[] { new Rule { Exe = "RustClient.exe", Title = "Rust", Protected = true, MaskValue = 1, AppId = 252490, Threads = 999 } });
+            var link = new SteamLink(s, s.DataDirectory, FakeSteam("steam-alerte", Config), () => false, id => true);
+            link.Sync();
+            Equal(false, s.NeedsWatching); Equal(false, link.HasWork); // le cas où la boucle ne faisait rien
+            DateTime now = new DateTime(2026, 1, 1);
+            Watch watch = Watching(s, new Engine(s, t), link, t, () => now);
+
+            Equal(null, watch.Pass(false)); // toujours sans lire la liste des programmes
+            Alert alert = watch.Current.Single();
+            Equal("RustClient.exe", alert.Exe); Equal("Rust : Suspendue", alert.Title);
+            Equal("Règle faite pour 999 threads, il y en a " + Environment.ProcessorCount + ". Vérifie les cœurs et enregistre à nouveau.", alert.Text);
+            int told = watch.News.Count;
+            for (int i = 0; i < 30; i++) { now = now.AddSeconds(3); watch.Pass(false); told += watch.News.Count; }
+            Equal(1, told); // une seule notification, l'icône garde son point rouge
+            Equal(1, watch.Current.Count);
+
+            // Relancé : déjà annoncée. Lancement refusé noté par le fichier .cmd : un autre problème, donc une autre notification.
+            watch = Watching(s, new Engine(s, t), link, t, () => now);
+            File.WriteAllText(Path.ChangeExtension(s.LaunchFile("cs2.exe"), ".refus"), "1");
+            var titles = new List<string>();
+            for (int i = 0; i < 5; i++) { now = now.AddSeconds(3); watch.Pass(false); titles.AddRange(watch.News.Select(a => a.Title)); }
+            Equal("Counter-Strike 2 : Refusé", titles.Single());
+
+            // Enregistrée à nouveau : plus rien à signaler.
+            s.Save(new Rule { Exe = "RustClient.exe", Title = "Rust", Protected = true, MaskValue = 1, AppId = 252490 });
+            s.Delete("cs2.exe");
+            watch.Pass(false);
+            Equal(0, watch.Current.Count);
+        }
+
+        private static void Test_appli_refusee_annoncee_une_fois_meme_rouverte()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s = Store("alerte-appli");
+            s.Save(new Rule { Exe = "applialerte.exe", Title = "Appli", MaskValue = 3 });
+            DateTime now = new DateTime(2026, 1, 1);
+            Watch watch = Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, null, () => false, id => false), t, () => now);
+            Func<int, int> pass = delegate(int minutes)
+            {
+                int told = 0;
+                for (int i = 0; i < 3; i++) { now = now.AddMinutes(minutes).AddSeconds(3); watch.Pass(false); told += watch.News.Count; }
+                return told;
+            };
+            Process app = Fake("applialerte.exe", "--dormir 30");
+            Refuse(app, true);
+            Equal(1, pass(0)); Equal("Appli : Refusé", watch.Current.Single().Title);
+            app.Kill(); app.WaitForExit(2000);
+            Equal(0, pass(10)); Equal(0, watch.Current.Count); // fermée : plus de point rouge, mais rien ne prouve que c'est réglé
+            app = Fake("applialerte.exe", "--dormir 30");
+            Refuse(app, true);
+            Equal(0, pass(0)); Equal(1, watch.Current.Count); // rouverte : le même problème, déjà annoncé
+            app.Kill(); app.WaitForExit(2000);
+            app = Fake("applialerte.exe", "--dormir 30");
+            Equal(0, pass(2)); Equal(3UL, Mask(app)); // ses cœurs sont les bons depuis plusieurs minutes : réglé
+            app.Kill(); app.WaitForExit(2000);
+            app = Fake("applialerte.exe", "--dormir 30");
+            Refuse(app, true);
+            Equal(1, pass(0)); // cette fois, c'est nouveau
+        }
+
+        private static void Test_regle_en_echec_visible_dans_la_liste()
+        {
+            Topology t = X3D();
+            var s = new RuleStore(Path.Combine(work, "echecs"), t);
+            Action<string, bool, string> rule = (exe, game, launcher) => s.Save(new Rule { Exe = exe, Title = exe, Protected = game, MaskValue = 3, Launcher = launcher, AppId = game && launcher == null ? 730 : 0 });
+            rule("refusee.exe", false, null); rule("differente.exe", false, null); rule("identique.exe", false, null); rule("fermee.exe", false, null);
+            rule("cs2.exe", true, null); rule("jeuriot.exe", true, "riot");
+            s.Import(new[] { new Rule { Exe = "suspendue.exe", Title = "suspendue.exe", MaskValue = 3, Threads = 12 } });
+            Func<string, ApplyResult, ulong, ProgramEntry> open = (exe, result, mask) => new ProgramEntry { Exe = exe, Title = exe, Count = 1, HasWindow = true, Applied = result, Masks = new List<ulong> { mask }, ReadAt = DateTime.Now };
+            var programs = new List<ProgramEntry> { open("refusee.exe", ApplyResult.Denied, 0xFFFF), open("differente.exe", ApplyResult.Overridden, 0xFFFF), open("identique.exe", ApplyResult.Applied, 3), new ProgramEntry { Exe = "sansregle.exe", Title = "sansregle.exe", Count = 1, HasWindow = true } };
+            var link = new SteamLink(s, s.DataDirectory, FakeSteam("steam-echecs", Config), () => true, id => true);
+            MainWindow ui = Ui(Watching(s, new Engine(s, t), link, t), Short("echecs", new FakePower()));
+            Func<Dictionary<string, Row>> rows = () => Part<ListBox>(ui, "List").Items.Cast<Row>().ToDictionary(r => r.Exe);
+            Part<RadioButton>(ui, "TabRules").IsChecked = true;
+            ui.Update(programs);
+
+            var expected = new Dictionary<string, string> { { "refusee.exe", "Refusé" }, { "differente.exe", "Différent" }, { "suspendue.exe", "Suspendue" }, { "jeuriot.exe", "Sans effet" }, { "identique.exe", null }, { "fermee.exe", null }, { "cs2.exe", null } };
+            Equal(expected.Count, rows().Count);
+            foreach (var e in expected)
+            {
+                Row row = rows()[e.Key];
+                Equal(e.Value, row.Problem); Equal(e.Value != null, row.Failing);
+                Equal(e.Value == null ? e.Key : e.Key + ", " + e.Value, row.Spoken); // dit aussi par un lecteur d'écran
+                ui.Select(e.Key);
+                string word = Part<TextBlock>(ui, "ProofWord").Text;
+                if (e.Value != null) Equal(e.Value, word); else True(word == "Identique" || word == "En attente", word); // la page du programme dit la même chose
+            }
+
+            // Une règle en échec absente de la liste affichée se voit quand même, depuis n'importe quelle page.
+            Part<RadioButton>(ui, "TabOpen").IsChecked = true;
+            Equal("differente.exe identique.exe refusee.exe sansregle.exe", string.Join(" ", rows().Keys.OrderBy(k => k)));
+            Equal(false, rows()["sansregle.exe"].Failing);
+            Equal(Visibility.Visible, Part<FrameworkElement>(ui, "RulesAlert").Visibility); Equal(Visibility.Visible, Part<FrameworkElement>(ui, "CoresAlert").Visibility);
+
+            // Un clic sur la notification mène à la règle.
+            Part<RadioButton>(ui, "NavSettings").IsChecked = true;
+            Part<TextBox>(ui, "Search").Text = "introuvable";
+            ui.Open(new Alert { Exe = "suspendue.exe" });
+            Equal(Visibility.Visible, Part<Grid>(ui, "CoresPage").Visibility); Equal("Suspendue", Part<TextBlock>(ui, "ProofWord").Text);
+            Equal("suspendue.exe", ((Row)Part<ListBox>(ui, "List").SelectedItem).Exe);
+            ui.Open(new Alert());
+            Equal(Visibility.Visible, Part<FrameworkElement>(ui, "SettingsPane").Visibility);
+
+            foreach (var e in expected.Where(e => e.Value != null)) s.Delete(e.Key);
+            ui.Update(programs);
+            Equal(Visibility.Collapsed, Part<FrameworkElement>(ui, "RulesAlert").Visibility); Equal(Visibility.Collapsed, Part<FrameworkElement>(ui, "CoresAlert").Visibility);
+            ui.Window.Close();
         }
 
         /// <summary>Contrôle en mémoire sur une vraie configuration : lecture seule, rien d'affiché de son contenu.</summary>
@@ -891,6 +1989,229 @@ namespace ProcessLight.Tests
             engine.Tick();
             Equal(t.All, Mask(app));
             Equal(t.All, Mask(second));
+        }
+
+        // ---- Cœurs d'origine ----
+
+        /// <summary>ProcessLight fermé puis rouvert, ou mis à jour : tout est relu depuis le disque.</summary>
+        private static Engine Reopen(string name, out RuleStore s) { s = Store(name); return new Engine(s, Topology.Detect()); }
+
+        private static void Test_coeurs_d_origine_rendus_meme_apres_un_redemarrage()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s;
+            Engine engine = Reopen("origine", out s);
+            Process whole = Fake("applientiere.exe", "--dormir 30"), partial = Fake("applipartielle.exe", "--dormir 30");
+            partial.ProcessorAffinity = new IntPtr((long)t.WithoutSmt); // réglée par l'utilisateur avant ProcessLight
+            foreach (string exe in new[] { "applientiere.exe", "applipartielle.exe" }) s.Save(new Rule { Exe = exe, Title = exe, MaskValue = 3 });
+            engine.Tick();
+            Equal(3UL, Mask(whole)); Equal(3UL, Mask(partial));
+
+            Reopen("origine", out s).Tick();
+            engine = Reopen("origine", out s); // deux fois de suite, et les cœurs demandés changent entre-temps
+            foreach (string exe in new[] { "applientiere.exe", "applipartielle.exe" }) s.Save(new Rule { Exe = exe, Title = exe, MaskValue = 0xC });
+            engine.Tick();
+            Equal(0xCUL, Mask(whole)); Equal(0xCUL, Mask(partial));
+
+            engine = Reopen("origine", out s);
+            engine.Tick();
+            foreach (string exe in new[] { "applientiere.exe", "applipartielle.exe" }) s.Delete(exe);
+            engine.Tick();
+            Equal(t.All, Mask(whole)); Equal(t.WithoutSmt, Mask(partial));
+        }
+
+        private static void Test_coeurs_d_origine_inconnus_tous_rendus()
+        {
+            // Appli réglée par une version qui ne notait rien : elle a déjà les cœurs de sa règle.
+            Topology t = Topology.Detect();
+            RuleStore s = Store("origine-inconnue");
+            s.Save(new Rule { Exe = "applidavant.exe", Title = "Appli", MaskValue = 3 });
+            Process app = Fake("applidavant.exe", "--dormir 20");
+            app.ProcessorAffinity = new IntPtr(3);
+            Engine engine = Reopen("origine-inconnue", out s);
+            engine.Tick();
+            s.Save(new Rule { Exe = "applidavant.exe", Title = "Appli", MaskValue = 0xC }); // l'origine reste inconnue après un changement
+            engine.Tick();
+            engine = Reopen("origine-inconnue", out s);
+            s.Delete("applidavant.exe");
+            engine.Tick();
+            Equal(t.All, Mask(app));
+
+            // Notes abîmées : mises de côté, et tous les cœurs reviennent.
+            s.Save(new Rule { Exe = "applidavant.exe", Title = "Appli", MaskValue = 3 });
+            engine.Tick();
+            File.WriteAllText(Path.Combine(work, @"origine-inconnue\coeurs-origine.json"), "[{\"Pid\":");
+            engine = Reopen("origine-inconnue", out s);
+            True(File.Exists(engine.OriginalsAside), "notes abîmées mises de côté");
+            engine.Tick();
+            s.Delete("applidavant.exe");
+            engine.Tick();
+            Equal(t.All, Mask(app));
+        }
+
+        private static void Test_coeurs_d_origine_choisis_a_la_main_avant_la_regle()
+        {
+            RuleStore s;
+            Engine engine = Reopen("origine-main", out s);
+            Process app = Fake("applimain.exe", "--dormir 20");
+            app.ProcessorAffinity = new IntPtr(3);
+            engine.Tick();
+            s.Save(new Rule { Exe = "applimain.exe", Title = "Appli", MaskValue = 3 }); // la règle demande justement les mêmes
+            engine.Tick();
+            engine = Reopen("origine-main", out s);
+            s.Delete("applimain.exe");
+            engine.Tick(); // plus de règle dès le premier passage : la note suffit
+            Equal(3UL, Mask(app));
+            Equal(false, engine.HasOriginals);
+        }
+
+        /// <summary>Une appli née d'un launcher est classée « jeu protégé » dès que sa règle disparaît : elle doit être rendue avant.</summary>
+        private static void Test_coeurs_d_origine_quand_le_classement_change()
+        {
+            Topology t = Topology.Detect();
+            LauncherFamily family = FreeFamily();
+            RuleStore s;
+            Engine engine = Reopen("origine-classement", out s);
+            string signal = Path.Combine(work, "signal-k-");
+            Process launcher = Fake(family.Exes[0].TrimEnd('*') + ".exe", "--lancer-quand \"" + signal + "\" \"" + Copy("outil.exe") + "\" 20");
+            File.WriteAllText(signal + 1, "");
+            Process tool = WaitFor("outil", 1);
+            Func<Kind> kind = () => engine.Tick().Single(e => e.Exe == "outil.exe").Kind;
+            Equal(Kind.Protected, kind());
+            s.Save(new Rule { Exe = "outil.exe", Title = "Outil", MaskValue = 3 });
+            Equal(Kind.Normal, kind()); Equal(3UL, Mask(tool));
+            s.Delete("outil.exe");
+            Equal(Kind.Protected, kind()); Equal(t.All, Mask(tool));
+
+            // L'utilisateur corrige : c'est bien un jeu. ProcessLight ne l'ouvre plus, ni maintenant ni à la suppression.
+            s.Save(new Rule { Exe = "outil.exe", Title = "Outil", MaskValue = 3 });
+            Equal(Kind.Normal, kind()); Equal(3UL, Mask(tool));
+            s.Save(new Rule { Exe = "outil.exe", Title = "Outil", MaskValue = 0xC, Protected = true, Launcher = family.Id });
+            Equal(Kind.Protected, kind()); Equal(3UL, Mask(tool));
+            engine = Reopen("origine-classement", out s);
+            s.Delete("outil.exe");
+            Equal(Kind.Protected, kind()); Equal(3UL, Mask(tool));
+            KillAll("outil"); launcher.Kill();
+        }
+
+        private static void Test_message_de_suppression_dit_ce_qui_a_ete_rendu()
+        {
+            Topology t = Topology.Detect();
+            LauncherFamily family = FreeFamily();
+            string name = family.Exes[0].TrimEnd('*') + ".exe";
+            RuleStore s = Store("message");
+            var link = new SteamLink(s, work, null, () => false, id => false);
+            ShortThreads shortThreads = Short("message", new FakePower());
+            s.Save(new Rule { Exe = "messagevieux.exe", Title = "Vieux", MaskValue = 3 });
+            Process old = Fake("messagevieux.exe", "--dormir 30"), known = Fake("messageconnu.exe", "--dormir 30"), launcher = Fake(name, "--dormir 30"), stubborn = Fake("messagerefus.exe", "--dormir 30");
+            old.ProcessorAffinity = new IntPtr(3);
+            var engine = new Engine(s, t);
+            var ui = Ui(Watching(s, engine, link, t), shortThreads);
+            s.Save(new Rule { Exe = "messageconnu.exe", Title = "Connu", MaskValue = 3 });
+            s.Save(new Rule { Exe = "messageferme.exe", Title = "Fermé", MaskValue = 3 });
+            s.Save(new Rule { Exe = "messagerefus.exe", Title = "Refus", MaskValue = 3 });
+            s.Save(new Rule { Exe = "messagejeu.exe", Title = "Jeu", MaskValue = 3, Protected = true, Launcher = family.Id });
+            ui.Update(engine.Tick());
+
+            Func<string, string> delete = delegate(string exe)
+            {
+                ui.Update(engine.Tick()); ui.Select(exe);
+                Press(Part<Button>(ui, "Delete"));
+                return Part<TextBlock>(ui, "Status").Text;
+            };
+            Part<RadioButton>(ui, "TabRules").IsChecked = true;
+            Equal("Règle supprimée, cœurs d'origine rendus.", delete("messageconnu.exe")); Equal(t.All, Mask(known));
+            Equal("Règle supprimée. Cœurs d'origine inconnus : tous les cœurs sont rendus.", delete("messagevieux.exe")); Equal(t.All, Mask(old));
+            Equal("Règle supprimée.", delete("messageferme.exe"));
+            Equal("Règle supprimée, cœurs d'origine rendus à " + family.Name + ".", delete("messagejeu.exe")); Equal(t.All, Mask(launcher));
+            Refuse(stubborn, true);
+            Equal("Règle supprimée, mais Windows refuse de rendre ses cœurs à Refus. Ferme-le puis rouvre-le.", delete("messagerefus.exe")); Equal(3UL, Mask(stubborn));
+            ui.Window.Close();
+            launcher.Kill();
+
+            // La note est restée : ProcessLight réessaie, même relancé et sans plus aucune règle.
+            Refuse(stubborn, false);
+            engine = new Engine(Store("message"), t);
+            Equal(true, engine.HasOriginals);
+            engine.Tick();
+            Equal(t.All, Mask(stubborn)); Equal(false, engine.HasOriginals);
+        }
+
+        private static void Test_programme_qui_refuse_ses_coeurs_n_est_pas_note()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s;
+            Engine engine = Reopen("refuse", out s);
+            Process app = Fake("applirefuse.exe", "--dormir 20");
+            Refuse(app, true);
+            s.Save(new Rule { Exe = "applirefuse.exe", Title = "Appli", MaskValue = 3 });
+            for (int i = 0; i < 2; i++)
+            {
+                ProgramEntry seen = engine.Tick().Single(e => e.Exe == "applirefuse.exe");
+                Equal(ApplyResult.Denied, seen.Applied.Value); Equal(t.All, seen.Masks.Single());
+                Equal(false, engine.HasOriginals); // rien n'a changé : rien à rendre
+            }
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool SetKernelObjectSecurity(IntPtr handle, int what, byte[] descriptor);
+
+        /// <summary>Comme un programme ouvert en administrateur : ses cœurs se lisent, mais Windows refuse qu'on y touche.</summary>
+        private static void Refuse(Process p, bool refuse)
+        {
+            var rights = new RawSecurityDescriptor((refuse ? "D:(D;;0x0200;;;WD)" : "D:") + "(A;;GA;;;WD)");
+            var bytes = new byte[rights.BinaryLength];
+            rights.GetBinaryForm(bytes, 0);
+            True(SetKernelObjectSecurity(p.Handle, 4, bytes), "droits du faux programme");
+        }
+
+        /// <summary>Un navigateur ouvre sans cesse de nouveaux processus : ils naissent avec les cœurs de la règle.</summary>
+        private static void Test_processus_nes_pendant_la_regle_retrouvent_aussi_leurs_coeurs()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s;
+            Engine engine = Reopen("origine-enfants", out s);
+            string signal = Path.Combine(work, "signal-o-");
+            Process parent = Fake("applifamille.exe", "--lancer-quand \"" + signal + "\" \"" + Copy("applifamille.exe") + "\" 20");
+            parent.ProcessorAffinity = new IntPtr((long)t.WithoutSmt);
+            s.Save(new Rule { Exe = "applifamille.exe", Title = "Appli", MaskValue = 3 });
+            engine.Tick();
+            File.WriteAllText(signal + 1, "");
+            WaitFor("applifamille", 2);
+            Process child = Mine("applifamille").Single(p => p.Id != parent.Id);
+            Equal(3UL, Mask(child));
+            engine.Tick();
+            s.Delete("applifamille.exe");
+            engine.Tick();
+            Equal(t.WithoutSmt, Mask(parent)); Equal(t.WithoutSmt, Mask(child));
+            KillAll("applifamille");
+        }
+
+        private static void Test_launcher_retrouve_ses_coeurs_apres_un_redemarrage()
+        {
+            Topology t = Topology.Detect();
+            LauncherFamily family = FreeFamily();
+            RuleStore s;
+            Engine engine = Reopen("origine-launcher", out s);
+            Process known = Fake(family.Exes[0].TrimEnd('*') + ".exe", "--dormir 30"), chosen = Fake("launcheramoi.exe", "--dormir 30");
+            chosen.ProcessorAffinity = new IntPtr((long)t.WithoutSmt);
+            s.Save(new Rule { Exe = "jeu1.exe", Title = "Jeu 1", Protected = true, MaskValue = t.WithoutCore0, Launcher = family.Id });
+            s.Save(new Rule { Exe = "jeu2.exe", Title = "Jeu 2", Protected = true, MaskValue = 3, LauncherPath = Copy("launcheramoi.exe") });
+            engine.Tick();
+            Equal(t.WithoutCore0, Mask(known)); Equal(3UL, Mask(chosen));
+
+            engine = Reopen("origine-launcher", out s);
+            // Un deuxième jeu prend le launcher, puis tout est supprimé.
+            s.Save(new Rule { Exe = "jeu3.exe", Title = "Jeu 3", Protected = true, MaskValue = 3, Launcher = family.Id });
+            engine.Tick();
+            Equal(3UL, Mask(known));
+            engine = Reopen("origine-launcher", out s);
+            engine.Tick();
+            s.Delete("jeu3.exe"); engine.Tick();
+            Equal(t.WithoutCore0, Mask(known)); // il reste la règle du premier jeu
+            s.Delete("jeu1.exe"); s.Delete("jeu2.exe"); engine.Tick();
+            Equal(t.All, Mask(known)); Equal(t.WithoutSmt, Mask(chosen));
+            known.Kill(); chosen.Kill();
         }
 
         /// <summary>Un launcher réglable qui n'est pas ouvert sur ce PC : les tests ne doivent jamais toucher au vrai.</summary>
@@ -1096,6 +2417,7 @@ namespace ProcessLight.Tests
 
             public event Action Announced;
             public bool Supported { get { return Known; } }
+            public string Refusal { get; set; }
             public int? InForce { get { return Known && !Silent ? Plans[Current][0] : (int?)null; } }
             public DateTime AnnouncedAt { get { return DateTime.Now; } }
             public Guid Active() { return Current; }
@@ -1444,6 +2766,22 @@ namespace ProcessLight.Tests
 
         // ---- Pages ----
 
+        /// <summary>Clé de registre des essais, à la place de celle où Windows lit ce qu'il doit ouvrir au démarrage.</summary>
+        private static readonly string RunKey = @"Software\ProcessLight.Tests." + Process.GetCurrentProcess().Id;
+
+        private static Watch Watching(RuleStore s, Engine engine, SteamLink link, Topology t, Func<DateTime> clock = null) { return new Watch(s, engine, link, t, new Journal(s.DataDirectory), clock); }
+
+        private static MainWindow Ui(Watch watch, ShortThreads shortThreads, Updater updater = null)
+        {
+            var keys = new Hotkeys(shortThreads);
+            AutoStart startup = FakeStartup(watch);
+            return new MainWindow(watch, shortThreads, keys, updater ?? new Updater(Path.Combine(work, "ProcessLight.exe"), new Version(1, 0), null), startup, new Reset(watch, shortThreads, keys, startup, Desktop(watch)));
+        }
+
+        /// <summary>Un démarrage avec Windows et un Bureau d'essai par dossier de données : les vrais ne sont pas touchés.</summary>
+        private static AutoStart FakeStartup(Watch watch) { return new AutoStart("ProcessLight", "\"essai.exe\" --fond", RunKey + "\\" + Path.GetFileName(watch.Store.DataDirectory)); }
+        private static string Desktop(Watch watch) { return Directory.CreateDirectory(watch.Store.DataDirectory + " bureau").FullName; }
+
         private static T Part<T>(MainWindow ui, string name) where T : class { return (T)ui.Window.FindName(name); }
         private static void Press(Button button) { button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); }
         private static void Settle(MainWindow ui) { ui.Window.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); }
@@ -1455,7 +2793,7 @@ namespace ProcessLight.Tests
             var power = new FakePower();
             ShortThreads shortThreads = Short("pages", power);
             var link = new SteamLink(store, work, FakeSteam("steam-pages", Config), () => true, id => true);
-            var ui = new MainWindow(store, new Engine(store, t), t, link, shortThreads, new Hotkeys(shortThreads), new Updater(Path.Combine(work, "ProcessLight.exe"), new Version(1, 0), null));
+            var ui = Ui(Watching(store, new Engine(store, t), link, t), shortThreads);
             var programs = new List<ProgramEntry> { new ProgramEntry { Exe = "Discord.exe", Title = "Discord", Count = 1, HasWindow = true, Masks = new List<ulong> { t.All } } };
             ui.Update(programs);
             ui.Select("Discord.exe");
@@ -1493,11 +2831,13 @@ namespace ProcessLight.Tests
         private static void Preview(string folder)
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext()); // comme dans l'appli, où la boucle de messages s'en charge
+            Directory.CreateDirectory(folder);
             Topology t = X3D();
             var store = new RuleStore(Path.Combine(work, "apercu"), t);
             store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = t.WithoutCore0, AppId = 730 });
             store.Save(new Rule { Exe = "Discord.exe", Title = "Discord", MaskValue = 0xC000 });
             store.Save(new Rule { Exe = "firefox.exe", Title = "Firefox", MaskValue = t.WithoutSmtNorCore0 });
+            store.Import(new[] { new Rule { Exe = "obs64.exe", Title = "OBS Studio", MaskValue = 0xFFC, Threads = 12 } });
             File.WriteAllText(Path.ChangeExtension(store.LaunchFile("cs2.exe"), ".lance"), "FFFC");
             var programs = new List<ProgramEntry>
             {
@@ -1514,7 +2854,11 @@ namespace ProcessLight.Tests
             var hub = new FakeGitHub();
             hub.Publish("v1.1.0", self, "- Bouton « Mise à jour disponible » : ProcessLight se met à jour tout seul, sans rien copier à la main.\r\n- Le numéro de version est affiché en bas à gauche.\r\n- Correction : la liste gardait un programme fermé.");
             var updater = new Updater(Path.Combine(work, "ProcessLight.exe"), new Version(1, 0), hub.Address);
-            var ui = new MainWindow(store, new Engine(store, t), t, link, shortThreads, new Hotkeys(shortThreads), updater);
+            string library = FakeLibraries("steam-apercu");
+            Manifest(library, 4242, "Jeu d'essai 2026", "Jeu d'essai");
+            Watch watch = Watching(store, new Engine(store, t, new Steam(library)), link, t);
+            var ui = Ui(watch, shortThreads, updater);
+            TrayPicture(Path.Combine(folder, "12-icone.png"));
             ui.Window.WindowStartupLocation = WindowStartupLocation.Manual;
             ui.Window.Left = -4000; ui.Window.ShowInTaskbar = false; ui.Window.ShowActivated = false;
             ui.Window.Show();
@@ -1533,6 +2877,9 @@ namespace ProcessLight.Tests
             store.Save(new Rule { Exe = "EscapeFromTarkov.exe", Title = "Escape from Tarkov", Protected = true, MaskValue = t.WithoutCore0, Launcher = "bsg" });
             ui.Select("EscapeFromTarkov.exe"); ui.Update(programs); Capture(ui, folder, "4-jeu-launcher-ferme");
             ui.Select("steam.exe"); ui.Update(programs); Capture(ui, folder, "5-launcher");
+            var found = new ProgramEntry { Exe = "jeuinconnu.exe", Title = "Jeu d'essai 2026", Kind = Kind.Protected, ByPlace = true, Place = new GamePlace { Family = "steam", AppId = 4242, Title = "Jeu d'essai 2026" }, Family = "steam", AppId = 4242, Count = 1, HasWindow = true, Cpu = 12 };
+            programs.Add(found); ui.Update(programs); ui.Select("jeuinconnu.exe"); ui.Update(programs); Capture(ui, folder, "4-jeu-reconnu-par-son-dossier");
+            programs.Remove(found); ui.Update(programs); ui.Select("steam.exe"); ui.Update(programs);
             Part<RadioButton>(ui, "TabRules").IsChecked = true; Capture(ui, folder, "7-regles");
             string laptop = Path.Combine(work, "Règles du portable.json");
             RuleFile.Export(laptop, new[]
@@ -1559,6 +2906,11 @@ namespace ProcessLight.Tests
             Part<RadioButton>(ui, "NavCores").IsChecked = true; Capture(ui, folder, "6-grande-fenetre");
             ui.Window.Width = 1060; ui.Window.Height = 720;
             Part<RadioButton>(ui, "NavSettings").IsChecked = true; Capture(ui, folder, "11-reglages");
+            watch.Journal.Add("la lecture des programmes ouverts", new InvalidOperationException("La liste des programmes change trop vite pour être lue."));
+            Deny(Account(Path.Combine(work, "steam-apercu"), 0), true);
+            store.Delete("absent.exe"); store.Save(store.Get("cs2.exe")); link.Sync(); ui.Update(programs); Capture(ui, folder, "11-reglages-problemes");
+            Deny(Account(Path.Combine(work, "steam-apercu"), 0), false);
+            watch.Journal.Clear(); Thread.Sleep(2100); link.Sync(); ui.Update(programs);
             updater.Check(); ui.CheckUpdate(); Capture(ui, folder, "10-mise-a-jour-trouvee");
             Part<RadioButton>(ui, "NavCores").IsChecked = true; Capture(ui, folder, "10-mise-a-jour-trouvee-coeurs");
             ui.OpenUpdate(); Capture(ui, folder, "10-mise-a-jour");
@@ -1571,8 +2923,53 @@ namespace ProcessLight.Tests
             Capture(ui, folder, "10-mise-a-jour-refusee");
             ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight;
             Capture(ui, folder, "10-mise-a-jour-petite-fenetre");
+
+            // Tout remettre comme avant : ce qui va changer, Steam ouvert, son fichier refusé, puis terminé.
+            FakeStartup(watch).Enabled = true;
+            Shortcut.Create(Desktop(watch), "Escape from Tarkov", store.LaunchFile("EscapeFromTarkov.exe"), self);
+            steamOpen = true;
+            ui.OpenReset(); ui.Update(programs); Capture(ui, folder, "13-tout-remettre-petite-fenetre");
+            Part<ScrollViewer>(ui, "ResetScroll").ScrollToEnd(); Capture(ui, folder, "13-tout-remettre-petite-fenetre-bas");
+            ui.Window.Width = 1060; ui.Window.Height = 760;
+            ui.OpenReset(); Capture(ui, folder, "13-tout-remettre");
+            Press(Part<Button>(ui, "ResetConfirm")); ui.Update(programs); Capture(ui, folder, "13-tout-remettre-steam-ouvert");
+            Press(Part<Button>(ui, "ResetBack")); Capture(ui, folder, "11-reglages-remise-en-cours");
+            Deny(Account(library, 0), true); steamOpen = false; Thread.Sleep(2100);
+            ResetOf(ui).Continue(); ui.OpenReset(); ui.Update(programs); Capture(ui, folder, "13-tout-remettre-bloque");
+            Deny(Account(library, 0), false); File.SetLastWriteTimeUtc(Account(library, 0), DateTime.UtcNow); // sinon, nouvel essai dans 30 s
+            True(ResetOf(ui).Continue(), "tout remettre va au bout");
+            programs.RemoveAll(p => p.Kind == Kind.Protected); ui.Update(programs); Capture(ui, folder, "13-tout-remettre-termine");
+            ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "13-tout-remettre-termine-petite-fenetre");
             ui.Window.Close();
             hub.Dispose();
+        }
+
+        private static Reset ResetOf(MainWindow ui) { return (Reset)typeof(MainWindow).GetField("reset", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(ui); }
+
+        /// <summary>L'icône près de l'horloge, sans puis avec le point rouge, agrandie quatre fois, sur une barre des tâches sombre puis claire.</summary>
+        private static void TrayPicture(string path)
+        {
+            using (var sheet = new System.Drawing.Bitmap(640, 288))
+            using (var g = System.Drawing.Graphics.FromImage(sheet))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                g.Clear(System.Drawing.Color.FromArgb(32, 32, 32));
+                g.FillRectangle(System.Drawing.Brushes.WhiteSmoke, 0, 144, 640, 144);
+                for (int row = 0; row < 2; row++)
+                {
+                    int x = 8;
+                    foreach (int size in new[] { 16, 20, 24, 32 })
+                        foreach (bool dot in new[] { false, true })
+                            using (System.Drawing.Icon icon = Tray.Draw(size, dot))
+                            using (System.Drawing.Bitmap picture = icon.ToBitmap())
+                            {
+                                g.DrawImage(picture, new System.Drawing.Rectangle(x, 8 + row * 144, size * 3, size * 3));
+                                x += size * 3 + 8;
+                            }
+                }
+                sheet.Save(path);
+            }
         }
 
         private static void Capture(MainWindow ui, string folder, string name)
@@ -1618,15 +3015,22 @@ namespace ProcessLight.Tests
             throw new Exception(name + " n'a pas démarré");
         }
 
+        /// <summary>Reconnus à leur dossier sans en ouvrir aucun : l'utilisateur joue peut-être au vrai cs2.exe pendant les tests.</summary>
         private static List<Process> Mine(string name)
         {
-            return Process.GetProcessesByName(name).Where(p =>
-            {
-                try { return p.MainModule != null && p.MainModule.FileName.StartsWith(work, StringComparison.OrdinalIgnoreCase); }
-                catch (System.ComponentModel.Win32Exception) { return false; }
-                catch (NullReferenceException) { return false; } // .NET, quand le processus est en train de naître : on réessaiera
-                catch (InvalidOperationException) { return false; }
-            }).ToList();
+            string home = NtPath.Of(work);
+            var found = new List<Process>();
+            foreach (ProcInfo p in ProcessScanner.Snapshot().Where(p => p.Name.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase) && (ProcessScanner.PathOf(p) ?? "").StartsWith(home, StringComparison.OrdinalIgnoreCase)))
+                try
+                {
+                    Process mine = Process.GetProcessById(p.Pid);
+                    if (mine.MainModule != null) found.Add(mine);
+                }
+                catch (ArgumentException) { } // fermé entre-temps
+                catch (System.ComponentModel.Win32Exception) { } // en train de naître : fermer son parent maintenant l'en empêcherait
+                catch (NullReferenceException) { }
+                catch (InvalidOperationException) { }
+            return found;
         }
 
         private static void KillAll(string name) { foreach (Process p in Mine(name)) { p.Kill(); p.WaitForExit(2000); } }

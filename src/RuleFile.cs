@@ -50,12 +50,15 @@ namespace ProcessLight
             {
                 Rule copy = r.Copy();
                 // Le nom de session Windows n'a rien à faire dans un fichier qu'on partage.
-                if (copy.LauncherPath != null && copy.LauncherPath.StartsWith(Home + "\\", StringComparison.OrdinalIgnoreCase)) copy.LauncherPath = HomeToken + copy.LauncherPath.Substring(Home.Length);
+                copy.LauncherPath = Swap(copy.LauncherPath, Home, HomeToken);
+                copy.File = Swap(copy.File, Home, HomeToken);
                 return json.Serialize(copy);
             });
             File.WriteAllText(path, "{\"App\":\"" + Signature + "\",\"Version\":" + CurrentVersion + ",\"Cores\":" + cores + ",\"Rules\":[\r\n"
                 + string.Join(",\r\n", lines) + "\r\n]}\r\n", new UTF8Encoding(false));
         }
+
+        private static string Swap(string path, string from, string to) { return path != null && path.StartsWith(from + "\\", StringComparison.OrdinalIgnoreCase) ? to + path.Substring(from.Length) : path; }
 
         /// <exception cref="FormatException">Ce n'est pas un export que cette version sait lire.</exception>
         public static RuleFile Read(string path)
@@ -101,7 +104,8 @@ namespace ProcessLight
 
         private static ImportItem Compare(Rule rule, Topology origin, RuleStore store, Topology topology, Func<string, bool> seenAsGame)
         {
-            if (rule.LauncherPath != null && rule.LauncherPath.StartsWith(HomeToken + "\\", StringComparison.OrdinalIgnoreCase)) rule.LauncherPath = Home + rule.LauncherPath.Substring(HomeToken.Length);
+            rule.LauncherPath = Swap(rule.LauncherPath, HomeToken, Home);
+            rule.File = Swap(rule.File, HomeToken, Home);
             string refusal = Refusal(rule);
             if (refusal != null)
             {
@@ -143,7 +147,7 @@ namespace ProcessLight
             if (unprotects) warnings.Add("Jeu protégé sur ce PC, mais simple appli dans ce fichier : ProcessLight l'ouvrirait");
 
             bool identical = current != null && store.Outdated(current) == suspended && current.MaskValue == rule.MaskValue && current.Protected == rule.Protected
-                && (current.AppId == rule.AppId || !rule.UsesSteam) && Same(current.Launcher, rule.Launcher) && Same(current.LauncherPath, rule.LauncherPath);
+                && (current.AppId == rule.AppId || !rule.UsesSteam) && Same(current.Launcher, rule.Launcher) && Same(current.LauncherPath, rule.LauncherPath) && Same(current.File, rule.File);
             string now = Summary(rule, store, topology), replaced = current == null ? null : Summary(current, store, topology);
             facts.Insert(0, identical ? "Déjà enregistrée" : current == null ? "Nouvelle" : "Remplace : " + (replaced == now ? "mêmes cœurs, autre chemin du launcher ou autre numéro Steam" : replaced));
             return new ImportItem
@@ -164,15 +168,16 @@ namespace ProcessLight
         {
             if (string.IsNullOrWhiteSpace(rule.Exe) || rule.Exe.Length > 128 || rule.Exe.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return "ce n'est pas un nom de programme";
             if (Catalog.IsUntouchable(rule.Exe)) return "ProcessLight ne touche ni à Windows ni aux anticheats";
-            if (Catalog.IsLauncher(rule.Exe)) return "un launcher se règle par ses jeux";
+            if (Catalog.IsLauncher(rule.Exe) && !Catalog.IsVague(rule.Exe)) return "un launcher se règle par ses jeux";
             if (rule.MaskValue == 0) return "aucun cœur choisi";
             if (!string.IsNullOrEmpty(rule.Launcher) && Catalog.Family(rule.Launcher) == null) return "launcher inconnu";
+            if (!string.IsNullOrEmpty(rule.File) && !(Local(rule.File) && Same(Path.GetFileName(rule.File), rule.Exe))) return "l'emplacement de ce programme n'est pas valable";
             string path = rule.LauncherPath;
-            if (string.IsNullOrEmpty(path)) return null;
-            // Chemin local uniquement : un chemin réseau ferait contacter un autre ordinateur.
-            bool local = path.IndexOfAny(Path.GetInvalidPathChars()) < 0 && path.Length > 3 && char.IsLetter(path[0]) && path[1] == ':' && path[2] == '\\';
-            return local && Rule.AcceptsLauncher(rule.Exe, Path.GetFileName(path)) ? null : "ProcessLight ne peut pas régler son launcher";
+            return string.IsNullOrEmpty(path) || (Local(path) && Rule.AcceptsLauncher(rule.Exe, Path.GetFileName(path))) ? null : "ProcessLight ne peut pas régler son launcher";
         }
+
+        /// <summary>Un chemin réseau ferait contacter un autre ordinateur.</summary>
+        private static bool Local(string path) { return path.IndexOfAny(Path.GetInvalidPathChars()) < 0 && path.Length > 3 && char.IsLetter(path[0]) && path[1] == ':' && path[2] == '\\'; }
 
         private static string Summary(Rule rule, RuleStore store, Topology topology)
         {

@@ -29,6 +29,8 @@ namespace ProcessLight
         public readonly string How;
         /// <summary>Ce qu'il reste à faire, ou null.</summary>
         public readonly string Next;
+        /// <summary>Le constat et la suite, quand il n'y a pas la place de les présenter autrement.</summary>
+        public string Sentence { get { return string.Join(". ", new[] { Seen == Nothing ? null : "Constaté : " + Seen, How, Next }.Where(s => s != null).Select(s => s.TrimEnd('.'))) + "."; } }
 
         private Proof(Verdict verdict, string word, string seen, string how, string next) { Verdict = verdict; Word = word; Seen = seen; How = how; Next = next; }
 
@@ -48,6 +50,12 @@ namespace ProcessLight
             if (rule.Threads != 0 && rule.Threads != threads)
                 return Problem("Suspendue", Nothing, "Règle faite pour " + rule.Threads + " threads, il y en a " + threads, "Vérifie les cœurs et enregistre à nouveau.");
             ulong wanted = topology.Clamp(rule.MaskValue);
+            if (last != null && last.Unreadable != null)
+            {
+                // Une trace qu'on n'arrive pas à lire ne veut pas dire qu'il n'y en a pas. Un launcher mal réglé, lui, se voit quand même.
+                Proof seen = rule.UsesSteam ? null : OfLauncher(rule, entry, null, launcher, wanted);
+                return seen != null && seen.Verdict == Verdict.Problem ? seen : Wait("Inconnu", "Trace du dernier lancement illisible", last.Unreadable);
+            }
             return !rule.Protected ? OfApp(entry, wanted) : rule.UsesSteam ? OfSteam(rule, entry, last, steam, wanted, topology.All) : OfLauncher(rule, entry, last, launcher, wanted);
         }
 
@@ -66,9 +74,10 @@ namespace ProcessLight
         private static Proof OfSteam(Rule rule, ProgramEntry game, LaunchTrace last, SteamLinkState steam, ulong wanted, ulong all)
         {
             bool open = game.Count > 0;
-            // Ligne collée à la main : Steam reste « Manual », mais une trace prouve qu'elle est en place.
-            bool ready = steam == SteamLinkState.Ready || (steam == SteamLinkState.Manual && last != null);
+            // Ligne collée à la main, ou fichier de Steam illisible : une trace prouve quand même que la ligne est en place.
+            bool ready = steam == SteamLinkState.Ready || (steam != SteamLinkState.Waiting && last != null);
             string start = !ready ? "Il reste à régler Steam : " + SeeLaunch : open ? "Relance le jeu depuis Steam." : "Lance le jeu depuis Steam, comme d'habitude.";
+            if (steam == SteamLinkState.Failed && last == null) return Problem("Bloqué", Nothing, "ProcessLight n'arrive pas à régler Steam", "Pour voir la raison, " + SeeLaunch);
 
             if (open && (last == null || !SameLaunch(game, last))) return Wait(Nothing, "Aucune trace pour le jeu ouvert", start);
             if (last == null) return Wait(Nothing, "Jamais lancé avec cette règle", start);
@@ -125,6 +134,8 @@ namespace ProcessLight
         /// <summary>Threads courts : le constat est la valeur que Windows annonce en vigueur, pas celle qu'on vient d'écrire.</summary>
         public static Proof OfShortThreads(ShortThreads s)
         {
+            if (s.Refusal != null) return Problem("Illisible", Nothing, "Windows refuse de donner ce réglage", s.Refusal);
+            if (s.FileRefusal != null) return Problem("Illisible", Nothing, "Ton choix et la valeur d'origine n'ont pas pu être lus", s.FileRefusal);
             if (!s.Supported) return Problem("Absent", Nothing, "Ce Windows ne connaît pas ce réglage", null);
             if (!s.InForce.HasValue) return Wait(Nothing, "Windows n'a encore rien annoncé", null);
             string seen = ShortThreads.NameOf(s.InForce.Value), how = "Annoncé par Windows " + At(s.AnnouncedAt);
@@ -137,7 +148,7 @@ namespace ProcessLight
         }
 
         /// <summary>Espaces insécables : un guillemet ne se retrouve jamais seul à la ligne.</summary>
-        private static string Quote(string name) { return "«\u00A0" + name + "\u00A0»"; }
+        internal static string Quote(string name) { return "«\u00A0" + name + "\u00A0»"; }
 
         private static bool ChangedSince(Rule rule, LaunchTrace last) { return new DateTime(rule.Updated, DateTimeKind.Utc).ToLocalTime() > last.When; }
 
@@ -151,6 +162,6 @@ namespace ProcessLight
             return groups.Count == 1 ? (masks[0] == 0 ? "Illisible" : groups[0].Text) : string.Join(", ", groups.Select(g => g.Text + " (" + g.Count + " processus)"));
         }
 
-        private static string At(DateTime when) { return when.ToString(when.Date == DateTime.Today ? "'à' HH:mm" : "'le' dd/MM 'à' HH:mm"); }
+        internal static string At(DateTime when) { return when.ToString(when.Date == DateTime.Today ? "'à' HH:mm" : "'le' dd/MM 'à' HH:mm"); }
     }
 }

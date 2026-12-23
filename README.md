@@ -9,10 +9,10 @@ Télécharge `ProcessLight.exe` dans la [dernière version publiée](https://git
 La barre de gauche sépare ce qui vaut pour un programme de ce qui vaut pour tout le PC :
 
 - **Cœurs, par programme :** la liste des programmes et leurs règles.
-- **Threads courts, tout le PC :** un seul réglage de Windows, pour tous les programmes. Un point rouge le signale si Windows n'utilise plus la valeur demandée.
-- **Réglages :** démarrage avec Windows et version de ProcessLight.
+- **Threads courts, tout le PC :** un seul réglage de Windows, pour tous les programmes.
+- **Réglages :** démarrage avec Windows, version de ProcessLight et retour en arrière.
 
-Tu peux passer de l'une à l'autre sans perdre le programme choisi ni un choix pas encore enregistré.
+Un point rouge apparaît là où quelque chose ne marche pas. Tu peux passer d'une page à l'autre sans perdre le programme choisi ni un choix pas encore enregistré.
 
 1. Ouvre ProcessLight et lance ton jeu. Il apparaît en haut de la liste.
 2. Choisis ses cœurs, puis **Enregistrer**.
@@ -72,16 +72,29 @@ Quand une nouvelle version est publiée, **Mise à jour disponible** apparaît e
 | | Appli | Launcher (hors Steam, Riot, Xbox) | Jeu protégé | Anticheat, Windows |
 |---|---|---|---|---|
 | Lit son nom et sa charge dans la liste globale de Windows | oui | oui | oui | oui, sans l'afficher |
+| Demande à Windows dans quel dossier il est rangé, sans l'ouvrir | oui | oui | oui | non |
 | L'ouvre pour régler ses cœurs | seulement si tu lui donnes une règle | seulement si un de ses jeux a une règle | jamais | jamais |
 
 - Aucun pilote, aucune injection, aucun overlay, rien de caché.
 - Sur internet, il lit seulement la dernière version publiée sur GitHub. Il n'envoie rien sur ton PC, tes jeux ou tes règles.
 - Dans Steam, ProcessLight ne modifie que les options de lancement des jeux qui ont une règle, et seulement quand Steam est fermé. Avant chaque modification, il copie le fichier dans `%APPDATA%\ProcessLight\sauvegarde-steam`.
-- Dans Windows, ProcessLight ne modifie que le réglage des threads courts, seulement quand tu cliques sur **Appliquer** ou **Remettre l'origine**, ou que tu utilises ses raccourcis. La valeur d'avant est notée dans `%APPDATA%\ProcessLight\threads-courts.json`.
-- Un programme est classé « jeu protégé » s'il est connu, ou s'il est lancé par Steam, Epic, BSG, Riot, etc. Il le reste si son launcher se ferme ensuite.
-- Pour un jeu inconnu, ProcessLight doit avoir vu le launcher ouvert. Si tu ouvres ProcessLight après la fermeture du launcher, choisis « Jeu protégé » toi-même avant d'enregistrer.
+- Dans Windows, ProcessLight ne modifie que deux réglages : son démarrage avec Windows, avec le bouton de **Réglages**, et les threads courts, seulement quand tu cliques sur **Appliquer** ou **Remettre l'origine**, que tu utilises ses raccourcis ou que tu remets tout comme avant.
 - Un seul fichier du code ouvre d'autres programmes, `src\Affinity.cs`, et il refuse les jeux et anticheats connus.
 - Un anticheat peut toujours voir que le jeu tourne sur moins de cœurs. Aucun éditeur d'anticheat ne garantit officiellement que c'est accepté.
+
+### Comment un jeu est reconnu
+
+Un programme est classé « Jeu protégé » dans un de ces trois cas :
+
+- **ProcessLight le connaît**, comme Counter-Strike 2 ou Escape from Tarkov. Ce classement ne se change pas.
+- **Un launcher l'a lancé** : Steam, Epic, BSG, Riot, etc. Il le reste si le launcher se ferme ensuite.
+- **Il est rangé avec les jeux d'un launcher**, même si ce launcher n'a jamais été vu ouvert. ProcessLight lit pour ça la liste que Steam, Epic, GOG et Ubisoft tiennent sur ton PC. Pour un jeu Steam, il y prend aussi son nom et son numéro.
+
+EA, Battle.net, Rockstar, Riot, BSG et Xbox n'ont pas de liste que ProcessLight puisse lire à coup sûr. Leurs jeux qu'il ne connaît pas ne sont reconnus que s'il a vu leur launcher ouvert. Sinon, choisis « Jeu protégé » toi-même avant d'enregistrer.
+
+- Les dossiers de jeux contiennent aussi des logiciels. Si c'en est un, choisis « Appli » avant d'enregistrer : ton choix est gardé.
+- Une règle déjà enregistrée garde son type, quel que soit le dossier.
+- Beaucoup de programmes s'appellent `Launcher.exe`. Il n'est pris pour celui de Rockstar que dans le dossier `Rockstar Games\Launcher`. Ailleurs, c'est un programme comme un autre, et sa règle ne vaut que pour celui de ce dossier.
 
 ## Est-ce que ça marche vraiment ?
 
@@ -92,7 +105,12 @@ Chaque programme réglé n'a qu'un statut, en haut de sa page : les threads **de
 | **Identique** (vert) | constaté égal à demandé. Le vert ne sert à rien d'autre. |
 | **En attente** (gris) | rien à comparer : programme fermé, ou jeu à relancer |
 | **Pas de preuve** (gris) | le launcher est réglé, mais son lien avec le jeu n'a pas été vu |
-| **Différent, Refusé, Suspendue, Sans effet** (rouge) | la règle n'est pas appliquée, avec la raison |
+| **Différent, Refusé, Suspendue, Sans effet, Bloqué** (rouge) | la règle n'est pas appliquée, avec la raison |
+
+Un verdict rouge se voit aussi sans ouvrir la page du programme :
+
+- dans la liste, avec un point rouge et le mot du verdict ;
+- sur l'icône près de l'horloge, qui prend un point rouge même si la fenêtre est fermée. Si les notifications de Windows sont activées, l'une d'elles l'annonce, une seule fois par problème. Clique dessus pour ouvrir la bonne page.
 
 D'où vient le constat :
 
@@ -110,16 +128,40 @@ D'où vient le constat :
 
 Et un réglage bien appliqué n'est pas forcément un gain : compare les FPS et les 0,1 % low avec et sans.
 
+## Quand quelque chose ne marche pas
+
+- Si ProcessLight n'arrive pas à lire ou à écrire un fichier, il continue avec le reste. La raison est affichée dans **Réglages**, sous « Ce qui ne marche pas », et disparaît dès que c'est réglé.
+- Une erreur imprévue est aussi notée dans `journal.txt`, avec les détails qui permettent de la corriger. Ce fichier reste sur ton PC et ne dépasse pas 200 Ko.
+
+ProcessLight range tout dans `%APPDATA%\ProcessLight` :
+
+| Fichier | Contenu |
+|---|---|
+| `regles.json` | tes règles |
+| `lancement\` | les fichiers que Steam appelle pour lancer un jeu avec ses cœurs, et la trace du dernier lancement |
+| `sauvegarde-steam\` | les fichiers de Steam, copiés avant chaque modification |
+| `coeurs-origine.json` | les cœurs qu'avaient les programmes ouverts avant leur règle |
+| `threads-courts.json` | ton choix pour les threads courts, et les valeurs d'origine |
+| `tout-remettre.json` | « Tout remettre comme avant », tant que ce n'est pas terminé |
+| `alertes.txt` | les problèmes déjà annoncés |
+| `journal.txt` | les erreurs imprévues |
+
 ## Revenir en arrière
 
-**Avant de supprimer ProcessLight, supprime ses règles de jeux.** Sinon Steam cherche un fichier absent et le jeu ne démarre pas.
+**Avant de supprimer ProcessLight, clique sur « Tout remettre comme avant… » dans Réglages.** Sinon Steam cherche un fichier absent et le jeu ne démarre pas.
 
-1. Ferme Steam, puis supprime chaque règle de jeu dans ProcessLight : il remet les options de lancement d'avant. Si tu as collé une ligne à la main dans un jeu que ProcessLight ne sait pas régler, efface-la toi-même.
-2. Si tu as changé les threads courts, clique sur **Remettre l'origine** dans leur page : ce réglage reste dans Windows même sans ProcessLight.
-3. Désactive « Démarrer avec Windows, sans fenêtre » dans **Réglages**, puis quitte-le depuis l'icône près de l'horloge.
-4. Supprime `ProcessLight.exe` et le dossier `%APPDATA%\ProcessLight`.
+1. La page montre ce qui va changer, et propose d'exporter tes règles. Rien n'est fait avant que tu confirmes.
+2. ProcessLight supprime tes règles et rend leurs cœurs aux programmes ouverts. Il remet les threads courts d'origine, coupe Alt+V et Alt+X, supprime les raccourcis qu'il a créés sur le Bureau, et retire sa ligne des options de lancement Steam. Il désactive le démarrage avec Windows en dernier.
+3. Si Steam est ouvert, clique sur **Redémarrer Steam maintenant**, ou ferme-le quand tu veux : ProcessLight termine à ce moment-là, même s'il a été relancé entre-temps. D'ici là, tes jeux démarrent avec tous leurs cœurs.
+4. Quand plus rien ne dépend de lui, la page annonce « Tu peux supprimer ProcessLight » et donne les emplacements à supprimer.
 
-Supprimer seulement une règle est sans risque, même si Steam est ouvert : le jeu démarre alors avec tous ses cœurs.
+- Un jeu protégé déjà ouvert garde ses cœurs jusqu'à sa fermeture, car ProcessLight ne l'ouvre pas.
+- ProcessLight ne sait pas modifier une ligne que tu as changée toi-même, ni un jeu que tu as ajouté à Steam à la main. La page les cite et explique quoi effacer.
+- Une étape refusée s'affiche en rouge avec la raison. ProcessLight la retente tout seul.
+- Si tu enregistres une règle ou que tu règles à nouveau les threads courts avant la fin, tu continues avec ProcessLight : il garde ce choix et le démarrage avec Windows.
+- Un raccourci « (ProcessLight) » que tu as déplacé hors du Bureau reste à supprimer à la main.
+
+**Supprimer une seule règle** est sans risque, même si Steam est ouvert : le jeu démarre alors avec tous ses cœurs. Une appli ouverte retrouve les cœurs qu'elle avait avant la règle, même si ProcessLight a été relancé ou mis à jour depuis. S'il ne les connaît pas, il lui rend tous les cœurs.
 
 ## Si tu utilisais Winlight
 
@@ -139,26 +181,42 @@ Le script utilise le compilateur C# livré avec Windows (C# 5, .NET Framework 4.
 
 | Fichier | Rôle |
 |---|---|
-| `src\ProcessScanner.cs` | liste des programmes, sans en ouvrir aucun |
+| `src\ProcessScanner.cs` | liste des programmes et leur emplacement, sans en ouvrir aucun |
 | `src\Catalog.cs` | jeux, launchers et anticheats connus, et classement |
-| `src\Affinity.cs` | seul endroit qui modifie un programme |
+| `src\GameFolders.cs` | jeux reconnus à leur dossier |
+| `src\Affinity.cs` | seul endroit qui ouvre ou modifie un autre programme |
+| `src\Engine.cs` | lit les programmes ouverts et leur applique les règles |
+| `src\Originals.cs` | cœurs d'origine, gardés sur le disque |
 | `src\Rules.cs` | sauvegarde et fichiers de lancement |
 | `src\RuleFile.cs` | import et export, contrôle des fichiers reçus |
-| `src\Engine.cs` | boucle de surveillance |
 | `src\Proof.cs` | compare demandé et constaté, seul endroit qui décide du verdict |
+| `src\Watch.cs` | un passage de surveillance, fenêtre ouverte ou fermée |
+| `src\Alerts.cs` | décide quand prévenir, une seule fois par problème |
+| `src\Journal.cs` | erreurs imprévues, dans un fichier de taille limitée |
+| `src\Reset.cs` | tout remettre comme avant |
+| `src\Steam.cs` | où est Steam, ses jeux installés, son redémarrage |
 | `src\SteamConfig.cs` | réglage automatique des options de lancement Steam |
 | `src\ShortThreads.cs` | threads courts : valeurs, choix, retour à l'origine |
 | `src\PowerPlan.cs` | seul endroit qui modifie l'alimentation de Windows |
 | `src\Hotkeys.cs` | Alt+V et Alt+X |
 | `src\Updater.cs` | mises à jour, seul endroit qui va sur internet |
-| `src\MainWindow.*`, `src\App.cs` | interface, icône, démarrage |
+| `src\Disk.cs` | lit et écrit les petits fichiers, jamais à moitié |
+| `src\Tray.cs` | icône près de l'horloge et notifications |
+| `src\MainWindow.*`, `src\App.cs` | interface, démarrage |
 
-`--donnees <dossier>` range les règles ailleurs, `--fond` démarre sans fenêtre, `--steam <dossier>` règle un faux dossier Steam et `--maj <adresse>` cherche les mises à jour ailleurs que sur GitHub, pour les essais.
+Pour les essais, sans toucher aux vrais réglages : `--donnees <dossier>` range tout ailleurs (règles, cœurs d'origine, journal), `--steam <dossier>` règle un faux dossier Steam sans jamais regarder le vrai, `--fond` démarre sans fenêtre et `--maj <adresse>` cherche les mises à jour ailleurs que sur GitHub. Le réglage des threads courts, lui, est toujours celui du PC.
+
+Pour voir tous les écrans sans ouvrir ProcessLight :
+
+```powershell
+.\build.ps1 -SansLivrer
+.\obj\ProcessLightTests.exe --apercu .\obj\ecrans
+```
 
 **Publier une version**, avec git et GitHub CLI (`gh`) installés et connectés :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\publier.ps1 -Version 1.2.0 -Notes "- Ce qui change"
+powershell -ExecutionPolicy Bypass -File .\publier.ps1 -Version 1.3.0 -Notes "- Ce qui change"
 ```
 
 Le script change le numéro de version, lance les tests, envoie le code, publie le programme, puis vérifie ce que GitHub propose. Le dépôt est écrit dans `src\Updater.cs` et doit être public.

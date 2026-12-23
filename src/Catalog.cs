@@ -33,6 +33,10 @@ namespace ProcessLight
         /// <summary>ProcessLight peut régler ce launcher pour que ses jeux héritent de ses cœurs.</summary>
         public readonly bool Adjustable;
         public readonly string[] Exes;
+        /// <summary>Noms que bien d'autres programmes portent aussi : ils ne comptent que dans le dossier de ce launcher.</summary>
+        public string[] Vague = new string[0];
+        /// <summary>Fin du chemin de ce dossier.</summary>
+        public string Home;
         public LauncherFamily(string id, string name, bool adjustable, params string[] exes) { Id = id; Name = name; Adjustable = adjustable; Exes = exes; }
     }
 
@@ -43,9 +47,11 @@ namespace ProcessLight
         public string Family;
         /// <summary>Vrai si l'utilisateur ne peut pas changer ce classement.</summary>
         public bool Locked;
+        /// <summary>Protégé seulement à cause de son dossier, qui contient aussi des logiciels.</summary>
+        public bool ByPlace;
     }
 
-    /// <summary>Décide, à partir des noms et des liens de parenté uniquement, à quoi ProcessLight a le droit de toucher.</summary>
+    /// <summary>Décide, à partir des noms, des liens de parenté et des dossiers uniquement, à quoi ProcessLight a le droit de toucher.</summary>
     public static class Catalog
     {
         private static readonly KnownGame[] Games =
@@ -104,19 +110,25 @@ namespace ProcessLight
             new LauncherFamily("ubisoft", "Ubisoft", true, "UbisoftConnect", "upc", "UplayWebCore"),
             new LauncherFamily("battlenet", "Battle.net", true, "Battle.net"),
             new LauncherFamily("gog", "GOG Galaxy", true, "GalaxyClient*"),
-            new LauncherFamily("rockstar", "Rockstar", true, "RockstarGamesLauncher", "Launcher", "LauncherPatcher"),
+            new LauncherFamily("rockstar", "Rockstar", true, "RockstarGamesLauncher") { Vague = new[] { "Launcher", "LauncherPatcher" }, Home = @"\Rockstar Games\Launcher\" },
             // Vanguard surveille de près : on laisse le client Riot tranquille.
             new LauncherFamily("riot", "Riot", false, "RiotClient*"),
             // Les jeux Xbox sont démarrés par un service de Windows : rien à hériter de l'appli Xbox.
             new LauncherFamily("xbox", "Xbox", false, "XboxPcApp*", "XboxPcTray")
         };
 
-        public static LauncherFamily FamilyOf(string exe) { return Families.FirstOrDefault(f => MatchesAny(exe, f.Exes)); }
+        /// <param name="path">Chemin de ce fichier, ou null s'il est inconnu : son nom décide alors seul.</param>
+        public static LauncherFamily FamilyOf(string exe, string path = null)
+        {
+            return Families.FirstOrDefault(f => MatchesAny(exe, f.Exes) || (MatchesAny(exe, f.Vague) && (path == null || path.Substring(0, path.LastIndexOf('\\') + 1).EndsWith(f.Home, StringComparison.OrdinalIgnoreCase))));
+        }
+        /// <summary>« Launcher.exe » : ce nom ne dit pas de quel programme il s'agit.</summary>
+        public static bool IsVague(string exe) { return Families.Any(f => MatchesAny(exe, f.Vague)); }
         public static LauncherFamily Family(string id) { return Families.FirstOrDefault(f => f.Id == id); }
         public static KnownGame FindGame(string exe) { return Games.FirstOrDefault(g => Matches(BaseName(exe), g.Prefix)); }
         public static bool IsAntiCheat(string exe) { return MatchesAny(exe, AntiCheats); }
         public static bool IsUntouchable(string exe) { return MatchesAny(exe, AntiCheats) || MatchesAny(exe, WindowsCore); }
-        public static bool IsLauncher(string exe) { return FamilyOf(exe) != null || BaseName(exe).Equals("explorer", StringComparison.OrdinalIgnoreCase); }
+        public static bool IsLauncher(string exe, string path = null) { return FamilyOf(exe, path) != null || BaseName(exe).Equals("explorer", StringComparison.OrdinalIgnoreCase); }
 
         public static string BaseName(string exe)
         {
@@ -134,14 +146,14 @@ namespace ProcessLight
             return name.Length == 0 ? exe : char.ToUpper(name[0]) + name.Substring(1);
         }
 
-        /// <param name="p">Programme déjà relié à ses parents (ProcessScanner.Link).</param>
+        /// <param name="p">Programme déjà relié à ses parents (ProcessScanner.Link). Son dossier, s'il est connu, peut ajouter une protection, jamais en retirer.</param>
         /// <param name="rule">Règle déjà enregistrée pour ce programme, ou null.</param>
         /// <param name="steamGameRunning">Steam signale un jeu en cours.</param>
         public static Classification Classify(ProcInfo p, Rule rule, bool steamGameRunning)
         {
             var result = new Classification();
             if (IsUntouchable(p.Name)) { result.Kind = Kind.Untouchable; result.Locked = true; return result; }
-            if (IsLauncher(p.Name)) { result.Kind = Kind.Launcher; result.Locked = true; return result; }
+            if (IsLauncher(p.Name, p.Path)) { result.Kind = Kind.Launcher; result.Locked = true; return result; }
 
             bool gameParent;
             Ancestry(p, out gameParent, out result.Family);
@@ -150,7 +162,9 @@ namespace ProcessLight
             if (rule != null) { result.Kind = rule.Protected ? Kind.Protected : Kind.Normal; return result; }
 
             // Dans le doute (parent disparu pendant qu'un jeu Steam tourne), on considère que c'est un jeu.
-            result.Kind = gameParent || (!p.ParentOpen && steamGameRunning) ? Kind.Protected : Kind.Normal;
+            bool doubt = gameParent || (!p.ParentOpen && steamGameRunning);
+            result.ByPlace = !doubt && p.Place != null;
+            result.Kind = doubt || result.ByPlace ? Kind.Protected : Kind.Normal;
             return result;
         }
 
@@ -167,8 +181,9 @@ namespace ProcessLight
                 if (IsLauncher(parent.Name))
                 {
                     gameParent = true;
-                    family = FamilyOf(parent.Name).Id;
-                    return;
+                    LauncherFamily found = FamilyOf(parent.Name, parent.Path);
+                    if (found != null) { family = found.Id; return; }
+                    // Un « Launcher.exe » d'un autre programme : ce qu'il démarre reste protégé, mais le launcher à nommer est plus haut.
                 }
             }
         }

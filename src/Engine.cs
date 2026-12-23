@@ -17,8 +17,14 @@ namespace ProcessLight
         public int Count;
         public bool HasWindow;
         public double Cpu;
-        /// <summary>Launcher qui a démarré ce programme, ou null.</summary>
+        /// <summary>Launcher qui a démarré ce programme, sinon celui qui l'a installé, ou null.</summary>
         public string Family;
+        /// <summary>Dossier de jeux où il est rangé, ou null.</summary>
+        public GamePlace Place;
+        /// <summary>Protégé seulement à cause de son dossier.</summary>
+        public bool ByPlace;
+        /// <summary>Où il se trouve, quand son nom ne suffit pas à le désigner (Catalog.IsVague) ; sinon null.</summary>
+        public string File;
         /// <summary>Résultat de la règle sur une appli ordinaire ouverte ; null si rien n'a été tenté.</summary>
         public ApplyResult? Applied;
         /// <summary>Appli réglée : cœurs relus dans Windows, un par processus ; 0 si illisible.</summary>
@@ -44,6 +50,15 @@ namespace ProcessLight
         public DateTime ReadAt;
     }
 
+    /// <summary>Un programme que plus aucune règle ne vise, et ce que Windows a répondu quand on lui a rendu ses cœurs.</summary>
+    public sealed class Returned
+    {
+        public ProcInfo Program;
+        /// <summary>Ses cœurs d'origine sont inconnus : tous lui ont été rendus.</summary>
+        public bool Unknown;
+        public ApplyResult Result;
+    }
+
     /// <summary>Regarde ce qui est ouvert et applique les règles des applis ordinaires et des launchers.</summary>
     public sealed class Engine
     {
@@ -54,11 +69,28 @@ namespace ProcessLight
             public ulong Mask;
             /// <summary>Cœurs relus au dernier passage ; 0 si illisible.</summary>
             public ulong Real;
-            public ulong Original;
             public long AppliedAt;
             public ApplyResult Result;
             public int Drifts;
             public DateTime RetryAt;
+            /// <summary>Windows a refusé qu'on lui rende ses cœurs : prochain essai.</summary>
+            public DateTime ReturnAt;
+        }
+
+        /// <summary>Un programme ouvert, et la règle qui le vise.</summary>
+        private sealed class Target
+        {
+            public ProcInfo P;
+            /// <summary>À quel titre on le règle : appli ou launcher.</summary>
+            public Kind Kind;
+            public ProgramEntry Entry;
+            public Rule Rule;
+            /// <summary>Clé du launcher (Rule.LauncherKey), ou null pour une appli.</summary>
+            public string Launcher;
+            public ulong Mask;
+            /// <summary>Noté à ce passage : ses cœurs étaient ceux de Before.</summary>
+            public bool Fresh;
+            public ulong Before;
         }
 
         /// <summary>Processus qui transmet les cœurs d'un launcher réglé : le launcher lui-même, puis tout ce qu'il démarre.</summary>
@@ -80,11 +112,16 @@ namespace ProcessLight
         /// <summary>Charge de chaque thread du processeur en %, tous programmes confondus ; null au premier passage.</summary>
         public double[] CoreLoad { get; private set; }
 
+        public readonly Steam Steam;
+        /// <summary>Dossiers où les launchers installent leurs jeux.</summary>
+        public readonly GameFolders Folders;
+
         private readonly object gate = new object();
         private readonly RuleStore store;
         private readonly Topology topology;
         private readonly int session;
         private readonly int self;
+        private readonly Originals originals;
         /// <summary>Avant cette date, on n'a pas pu voir qui démarrait quoi.</summary>
         private readonly long born = DateTime.UtcNow.ToFileTimeUtc();
         /// <summary>Programmes ouverts au passage précédent, reliés à leurs parents.</summary>
@@ -97,14 +134,32 @@ namespace ProcessLight
         private Dictionary<string, Heir> heirs = new Dictionary<string, Heir>();
         /// <summary>Dernière partie notée pour chaque jeu.</summary>
         private readonly Dictionary<string, string> noted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private List<Returned> returned = new List<Returned>();
 
         /// <summary>Un launcher réglé est ouvert et son jeu pas encore : c'est le moment de regarder plus souvent.</summary>
         public bool AwaitingGame { get; private set; }
 
-        public Engine(RuleStore store, Topology topology)
+        /// <summary>Des programmes ouverts ont encore les cœurs d'une règle : il faudra les leur rendre si elle disparaît.</summary>
+        public bool HasOriginals { get { return originals.Any; } }
+        /// <summary>Lesquels, par nom de fichier.</summary>
+        public List<string> Held { get { lock (gate) return originals.Programs; } }
+        /// <summary>Notes des cœurs d'origine illisibles et mises de côté ici, ou null.</summary>
+        public string OriginalsAside { get { return originals.RecoveredFrom; } }
+        /// <summary>Pourquoi les cœurs d'origine n'ont pas pu être notés sur le disque, ou null.</summary>
+        public string OriginalsError { get { return originals.LastError; } }
+        /// <summary>Ce qui empêche de noter les cœurs qu'un jeu a reçus de son launcher, ou null.</summary>
+        public string HeritageError { get; private set; }
+        public string HeritageGame { get; private set; }
+
+        /// <param name="steam">Null : aucun Steam.</param>
+        /// <param name="others">Jeux déclarés par les autres launchers, ou null.</param>
+        public Engine(RuleStore store, Topology topology, Steam steam = null, OtherLibraries others = null)
         {
             this.store = store;
             this.topology = topology;
+            Steam = steam ?? new Steam(null);
+            Folders = new GameFolders(Steam, others);
+            originals = new Originals(store.DataDirectory);
             using (Process me = Process.GetCurrentProcess()) { session = me.SessionId; self = me.Id; }
         }
 
@@ -128,6 +183,22 @@ namespace ProcessLight
             }
         }
 
+        /// <summary>
+        /// Supprime ces règles et rend les cœurs dans le même passage, sans qu'un autre s'intercale :
+        /// « back » est ce que Windows vient de répondre pour les applis et les launchers qu'elles visaient.
+        /// </summary>
+        public List<ProgramEntry> Delete(IEnumerable<string> exes, out List<Returned> back)
+        {
+            lock (gate)
+            {
+                List<Rule> gone = exes.Select(store.Get).Where(r => r != null).ToList();
+                store.Delete(gone.Select(r => r.Exe));
+                List<ProgramEntry> latest = Tick();
+                back = returned.Where(b => b.Result != ApplyResult.Gone && gone.Any(r => r.Protected ? r.Launches(b.Program) : r.Exe.Equals(b.Program.Name, StringComparison.OrdinalIgnoreCase) && r.Covers(b.Program))).ToList();
+                return latest;
+            }
+        }
+
         private void MeasureCores()
         {
             long[] busy, total;
@@ -143,10 +214,24 @@ namespace ProcessLight
 
         // ---- Lecture ----
 
+        /// <summary>Retrouve le dossier de chaque programme, une seule fois par programme ouvert. Rien n'est demandé sur Windows ni sur les anticheats.</summary>
+        private void Locate(List<ProcInfo> all, int steamApp)
+        {
+            bool someNew = false;
+            foreach (ProcInfo p in all.Where(p => Visible(p) && p.Path == null && !Catalog.IsUntouchable(p.Name)))
+            {
+                p.Path = ProcessScanner.PathOf(p);
+                someNew |= p.Path != null;
+            }
+            Folders.Refresh(someNew);
+            foreach (ProcInfo p in all) p.Place = Folders.Find(p.Path, steamApp);
+        }
+
         private Dictionary<string, ProgramEntry> Describe(List<ProcInfo> all)
         {
             HashSet<int> windows = ProcessScanner.PidsWithWindow();
             int steamApp = Steam.RunningAppId();
+            Locate(all, steamApp);
 
             long now = Stopwatch.GetTimestamp();
             double elapsed = lastTime == 0 ? 0 : (now - lastTime) * 1e7 / Stopwatch.Frequency; // en unités de 100 ns
@@ -157,31 +242,26 @@ namespace ProcessLight
             foreach (ProcInfo p in all.Where(Visible))
             {
                 Rule rule = store.Get(p.Name);
-                Classification c = Catalog.Classify(p, rule, steamApp != 0);
-                if (c.Kind == Kind.Untouchable) continue;
+                bool homonym = rule != null && !rule.Covers(p);
+                Classification c = Catalog.Classify(p, homonym ? null : rule, steamApp != 0);
+                p.Kind = c.Kind;
+                p.ByPlace = c.ByPlace;
+                if (c.Kind == Kind.Untouchable || homonym) continue; // un autre « Launcher.exe » que celui de la règle : rien à montrer ici
 
                 ProgramEntry e;
-                if (!entries.TryGetValue(p.Name, out e))
-                {
-                    e = new ProgramEntry { Exe = p.Name, Title = Catalog.TitleFor(p.Name), Kind = c.Kind, Locked = c.Locked };
-                    entries[p.Name] = e;
-                }
-                if (c.Kind == Kind.Protected) e.Kind = Kind.Protected; // un seul processus douteux suffit à protéger le groupe
+                bool first = !entries.TryGetValue(p.Name, out e);
+                if (first) entries[p.Name] = e = new ProgramEntry { Exe = p.Name, Title = Catalog.TitleFor(p.Name), Kind = c.Kind, ByPlace = c.ByPlace };
+                // Un seul processus douteux suffit à protéger le groupe.
+                if (c.Kind == Kind.Protected) { e.ByPlace = c.ByPlace && (e.ByPlace || e.Kind != Kind.Protected); e.Kind = Kind.Protected; }
+                else if (e.Kind == Kind.Launcher) e.Kind = c.Kind;
+                e.Locked = c.Locked && (first || e.Locked);
+                e.Place = GamePlace.Common(e.Place, p.Place);
+                if (e.File == null && p.Path != null && c.Kind != Kind.Launcher && Catalog.IsVague(p.Name)) e.File = NtPath.ToDos(p.Path);
                 DateTime started = DateTime.FromFileTime(p.CreateTime);
                 if (e.Count == 0 || started < e.Started) e.Started = started;
                 e.Count++;
                 e.HasWindow |= windows.Contains(p.Pid);
                 e.Family = e.Family ?? c.Family;
-
-                KnownGame known = Catalog.FindGame(p.Name);
-                if (known != null) e.AppId = known.AppId;
-                else if (rule != null && rule.AppId != 0) e.AppId = rule.AppId;
-                else if (c.Family == "steam" && steamApp != 0 && e.HasWindow)
-                {
-                    e.AppId = steamApp;
-                    e.Title = SteamName(steamApp) ?? e.Title;
-                }
-                if (rule != null) e.Title = rule.Title;
 
                 long before;
                 string id = Id(p);
@@ -190,7 +270,28 @@ namespace ProcessLight
                     e.Cpu += Math.Max(0, p.CpuTime - before) * 100.0 / elapsed / Environment.ProcessorCount;
             }
             lastCpu = cpu;
+            foreach (ProgramEntry e in entries.Values) Name(e, steamApp);
+            foreach (ProcInfo p in all.Where(p => Visible(p) && (p.Kind == Kind.Normal || p.Kind == Kind.Protected)))
+            {
+                ProgramEntry e;
+                if (!entries.TryGetValue(p.Name, out e)) continue;
+                p.Kind = e.Kind;
+                p.ByPlace = e.ByPlace;
+            }
             return entries;
+        }
+
+        /// <summary>Numéro Steam et nom : ceux du dossier d'abord, puis ceux qu'on connaît déjà, puis ceux du jeu que Steam dit ouvert.</summary>
+        private void Name(ProgramEntry e, int steamApp)
+        {
+            Rule rule = store.Get(e.Exe);
+            KnownGame known = Catalog.FindGame(e.Exe);
+            bool running = e.Family == "steam" && steamApp != 0 && e.HasWindow;
+            int placed = e.Place == null ? 0 : e.Place.AppId, ruled = rule == null ? 0 : rule.AppId;
+            e.AppId = placed != 0 ? placed : known != null ? known.AppId : ruled != 0 ? ruled : running ? steamApp : 0;
+            if (rule != null) e.Title = rule.Title;
+            else if (known == null) e.Title = (e.Place == null ? null : e.Place.Title) ?? (running && placed == 0 ? SteamName(steamApp) : null) ?? e.Title;
+            if (e.Place != null) e.Family = e.Family ?? e.Place.Family;
         }
 
         // ---- Application ----
@@ -202,49 +303,56 @@ namespace ProcessLight
             var owners = new Dictionary<string, Rule>(StringComparer.OrdinalIgnoreCase);
             foreach (Rule r in rules.Where(r => r.LauncherKey != null).OrderBy(r => r.Updated)) owners[r.LauncherKey] = r;
 
-            var results = new Dictionary<string, List<Tracked>>(StringComparer.OrdinalIgnoreCase);
+            var targets = new List<Target>();
             var alive = new HashSet<string>();
-            foreach (ProcInfo p in all.Where(Visible))
+            returned = new List<Returned>();
+            foreach (ProcInfo p in all.Where(Visible).OrderBy(p => p.CreateTime)) // un programme passe avant ceux qu'il a démarrés
             {
-                ProgramEntry e;
-                if (!entries.TryGetValue(p.Name, out e)) continue;
-                string id = Id(p), key = Rule.KeyFor(p.Name);
-                alive.Add(id);
+                if (p.Kind == Kind.Untouchable) continue;
+                alive.Add(Id(p));
 
-                Rule own = store.Get(p.Name), owner;
-                if (!owners.TryGetValue(key, out owner)) owners.TryGetValue(Rule.KeyForFile(p.Name), out owner);
+                Rule own = store.Get(p.Name);
+                if (own != null && !own.Covers(p)) own = null;
+                Rule owner = owners.Values.Where(r => r.Launches(p)).OrderBy(r => string.IsNullOrEmpty(r.LauncherPath) ? 0 : 1).FirstOrDefault();
                 Rule rule = owner ?? (own != null && !own.Protected && !store.Outdated(own) ? own : null);
+                // Un launcher choisi par l'utilisateur est réglé même s'il est rangé avec les jeux ; une règle d'appli ne vaut pas pour un launcher.
+                Kind kind = owner != null && p.ByPlace ? Kind.Normal : p.Kind;
+                ProgramEntry e;
+                entries.TryGetValue(p.Name, out e);
+                if (rule == null) GiveBack(p, own);
+                else if ((owner != null || kind == Kind.Normal) && Affinity.Allowed(p.Name, kind, p.Path))
+                    targets.Add(new Target { P = p, Kind = kind, Entry = e, Rule = rule, Launcher = owner == null ? null : owner.LauncherKey, Mask = topology.Clamp(rule.MaskValue) });
+                else tracked.Remove(Id(p));
+            }
+            NoteOriginals(targets);
 
-                Tracked t;
-                if (!Affinity.Allowed(p.Name, e.Kind)) { tracked.Remove(id); continue; }
-                if (rule == null)
-                {
-                    // Plus de règle : on rend les cœurs d'origine.
-                    ulong ignored;
-                    if (tracked.TryGetValue(id, out t) && (t.Result == ApplyResult.Applied || t.Result == ApplyResult.Overridden) && t.Original != 0) Affinity.Apply(p, e.Kind, t.Original, out ignored);
-                    tracked.Remove(id);
-                    continue;
-                }
-                t = ApplyOnce(p, e.Kind, topology.Clamp(rule.MaskValue));
-                t.Launcher = owner == null ? null : owner.LauncherKey;
+            var results = new Dictionary<string, List<Tracked>>(StringComparer.OrdinalIgnoreCase);
+            foreach (Target target in targets)
+            {
+                Tracked t = ApplyOnce(target);
+                t.Launcher = target.Launcher;
                 if (t.Result == ApplyResult.Gone) continue;
-                if (owner != null)
+                if (target.Launcher != null)
                 {
                     List<Tracked> list;
-                    if (!results.TryGetValue(owner.LauncherKey, out list)) results[owner.LauncherKey] = list = new List<Tracked>();
+                    if (!results.TryGetValue(target.Launcher, out list)) results[target.Launcher] = list = new List<Tracked>();
                     list.Add(t);
                 }
                 else
                 {
+                    ProgramEntry e = target.Entry;
                     e.Masks.Add(t.Real);
                     e.ReadAt = DateTime.Now;
                     if (!e.Applied.HasValue || t.Result != ApplyResult.Applied) e.Applied = t.Result;
                 }
             }
+            originals.Keep(all); // après NoteOriginals : un programme fermé entre-temps renseigne encore sur ceux qu'il a démarrés
+            originals.Save();
             foreach (string gone in tracked.Keys.Where(k => !alive.Contains(k)).ToList()) tracked.Remove(gone);
             FollowHeirs(all);
 
             bool awaiting = false;
+            HeritageError = null;
             launchers = new Dictionary<string, LauncherStatus>(StringComparer.OrdinalIgnoreCase);
             foreach (Rule r in rules.Where(r => r.LauncherKey != null))
             {
@@ -269,6 +377,77 @@ namespace ProcessLight
                 awaiting |= done != null && game.Count == 0;
             }
             AwaitingGame = awaiting;
+        }
+
+        // ---- Cœurs d'origine ----
+
+        /// <summary>
+        /// Note les cœurs des programmes qu'on va régler pour la première fois. Écrit sur le disque avant le premier changement :
+        /// même coupé juste après, ProcessLight saura les rendre.
+        /// </summary>
+        private void NoteOriginals(List<Target> targets)
+        {
+            foreach (Target t in targets)
+            {
+                Tracked tried;
+                if (originals.Of(t.P) != null || (tracked.TryGetValue(Id(t.P), out tried) && tried.Mask == t.Mask)) continue; // déjà refusé avec ces cœurs : on ne réessaiera pas
+                if (Affinity.Read(t.P, t.Kind, out t.Before) != ApplyResult.Applied) continue;
+                originals.Add(t.P, OriginalOf(t), t.Mask);
+                t.Fresh = true;
+            }
+            // Seulement maintenant : un programme qui vient de naître a les anciens cœurs de son parent, pas les nouveaux.
+            foreach (Target t in targets)
+            {
+                Originals.Note note = originals.Of(t.P);
+                if (note != null) originals.Aim(note, t.Mask);
+            }
+            originals.Save();
+        }
+
+        /// <summary>Cœurs que ce programme aurait sans ProcessLight ; 0 si on ne peut pas le savoir.</summary>
+        private ulong OriginalOf(Target t)
+        {
+            // Démarré par un programme déjà réglé : il est né avec les cœurs de la règle.
+            ProcInfo ancestor = t.P.Parent;
+            for (int depth = 0; depth < 32 && ancestor != null; depth++, ancestor = ancestor.Parent)
+            {
+                Originals.Note note = originals.Of(ancestor);
+                if (note != null && note.AppliedMask == t.Before) return note.OriginalMask;
+            }
+            if (t.Before != t.Mask) return t.Before;
+            // Il a déjà les cœurs demandés. Si la règle a été créée sous nos yeux alors qu'il était ouvert, ce sont les siens.
+            // Sinon, une version qui ne notait rien a pu les mettre.
+            bool openBefore = DateTime.FromFileTimeUtc(t.P.CreateTime).Ticks < t.Rule.Updated && DateTime.FromFileTimeUtc(born).Ticks < t.Rule.Updated;
+            return openBefore ? t.Before : 0;
+        }
+
+        /// <summary>Plus aucune règle ne vise ce programme : s'il a été réglé par ProcessLight, il retrouve ses cœurs, ou tous s'ils sont inconnus.</summary>
+        private void GiveBack(ProcInfo p, Rule own)
+        {
+            string id = Id(p);
+            Originals.Note note = originals.Of(p);
+            Tracked t;
+            tracked.TryGetValue(id, out t);
+            if (t != null && DateTime.UtcNow < t.ReturnAt) return;
+            tracked.Remove(id);
+            // Sans note, un programme qui a pourtant les cœurs de la règle les tient d'un raccourci, parce que Windows refusait.
+            if (note == null && (t == null || t.Result != ApplyResult.Applied)) return;
+            if (own != null && own.Protected)
+            {
+                // L'utilisateur dit maintenant que c'est un jeu protégé : on ne l'ouvre plus, même pour ça.
+                if (note != null) originals.Protect(note);
+                return;
+            }
+            if (note != null && note.Protected && p.Kind == Kind.Protected) return;
+
+            // Sans sa règle, le programme peut être classé autrement : on le rend au titre auquel on l'a réglé.
+            Kind kind = Catalog.FamilyOf(p.Name, p.Path) != null ? Kind.Launcher : Kind.Normal;
+            if (!Affinity.Allowed(p.Name, kind, p.Path)) return;
+            ulong ignored, original = note == null ? 0 : note.OriginalMask;
+            ApplyResult result = Affinity.Apply(p, kind, topology.Clamp(original), out ignored);
+            returned.Add(new Returned { Program = p, Unknown = original == 0, Result = result });
+            if (result != ApplyResult.Denied) originals.Remove(p);
+            else if (note != null) tracked[id] = new Tracked { Result = result, ReturnAt = DateTime.UtcNow + RetryDelay };
         }
 
         // ---- Héritage ----
@@ -332,16 +511,23 @@ namespace ProcessLight
             string before;
             if (noted.TryGetValue(rule.Exe, out before) && before == Id(first)) return;
             try { store.NoteHeritage(rule.Exe, mask, DateTime.FromFileTime(first.CreateTime)); noted[rule.Exe] = Id(first); }
-            catch (IOException) { } // on réessaiera au prochain passage
-            catch (UnauthorizedAccessException) { }
+            catch (Exception e)
+            {
+                if (!Disk.Refused(e)) throw;
+                HeritageGame = rule.Title;
+                HeritageError = e.Message; // on réessaiera au prochain passage
+            }
         }
 
         /// <summary>
         /// Règle le programme, puis relit ses cœurs réels à chaque passage. S'ils ont changé, on les remet trois fois ;
         /// ensuite on le signale et on ne réessaie que de temps en temps. Si Windows refuse, on n'insiste pas.
         /// </summary>
-        private Tracked ApplyOnce(ProcInfo p, Kind kind, ulong mask)
+        private Tracked ApplyOnce(Target target)
         {
+            ProcInfo p = target.P;
+            Kind kind = target.Kind;
+            ulong mask = target.Mask;
             Tracked t;
             if (tracked.TryGetValue(Id(p), out t) && t.Mask == mask)
             {
@@ -359,12 +545,16 @@ namespace ProcessLight
                     return t;
                 }
             }
+            // Sans note, on ne saurait pas revenir en arrière : on ne change rien.
             ulong previous;
-            ApplyResult result = Affinity.Apply(p, kind, mask, out previous);
-            if (t == null) t = new Tracked { Original = previous };
+            ApplyResult result = originals.Of(p) != null ? Affinity.Apply(p, kind, mask, out previous) : ApplyResult.Denied;
+            if (t == null) t = new Tracked();
             if (t.Mask != mask) t.Drifts = 0;
+            t.ReturnAt = DateTime.MinValue;
             // Refusé, mais peut-être lisible : on montre ses vrais cœurs, et un raccourci a pu lui donner les bons.
             ApplyResult reread = Affinity.Read(p, kind, out t.Real);
+            if (reread == ApplyResult.Gone) result = reread;
+            if (target.Fresh && result == ApplyResult.Denied && t.Real == target.Before) originals.Remove(p); // rien n'a changé, rien à rendre
             if (result == ApplyResult.Denied && reread == ApplyResult.Applied && t.Real == mask) result = ApplyResult.Applied;
             t.Mask = mask;
             t.Result = result;
@@ -373,7 +563,7 @@ namespace ProcessLight
             return t;
         }
         private bool Visible(ProcInfo p) { return p.SessionId == session && p.Pid != self && p.Name.Length > 0; }
-        private static string Id(ProcInfo p) { return p.Pid + ":" + p.CreateTime; }
+        private static string Id(ProcInfo p) { return Originals.Id(p.Pid, p.CreateTime); }
 
         private string SteamName(int appId)
         {

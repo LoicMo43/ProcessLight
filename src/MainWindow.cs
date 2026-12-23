@@ -31,13 +31,18 @@ namespace ProcessLight
         public string Group { get; private set; }
         public ProgramEntry Entry;
 
-        private string title, sub, cpu;
+        private string title, sub, cpu, problem;
         private bool hasRule;
-        public string Title { get { return title; } set { if (Set(ref title, value, "Title")) Raise("Initial"); } }
+        public string Title { get { return title; } set { if (Set(ref title, value, "Title")) { Raise("Initial"); Raise("Spoken"); } } }
         public string Sub { get { return sub; } set { Set(ref sub, value, "Sub"); } }
         public string Cpu { get { return cpu; } set { Set(ref cpu, value, "Cpu"); } }
         public bool HasRule { get { return hasRule; } set { if (hasRule != value) { hasRule = value; Raise("HasRule"); } } }
+        /// <summary>Le mot du verdict si la règle a un problème, sinon null.</summary>
+        public string Problem { get { return problem; } set { if (Set(ref problem, value, "Problem")) { Raise("Failing"); Raise("Spoken"); } } }
+        public bool Failing { get { return problem != null; } }
         public string Initial { get { return string.IsNullOrEmpty(title) ? "?" : title.Substring(0, 1).ToUpper(); } }
+        /// <summary>Ce que lit un lecteur d'écran.</summary>
+        public string Spoken { get { return problem == null ? title : title + ", " + problem; } }
         public string Key { get { return Group + "|" + Exe.ToLowerInvariant(); } }
 
         public Row(string exe, string group) { Exe = exe; Group = group; }
@@ -61,6 +66,7 @@ namespace ProcessLight
     {
         public readonly Window Window;
 
+        private readonly Watch watch;
         private readonly RuleStore store;
         private readonly Engine engine;
         private readonly Topology topology;
@@ -101,7 +107,8 @@ namespace ProcessLight
         private readonly CheckBox showAll, autoStart;
         // Une page par bouton de la barre de gauche. Changer de page ne perd ni le programme choisi, ni ses cœurs pas encore enregistrés.
         private readonly Dictionary<RadioButton, FrameworkElement> pages = new Dictionary<RadioButton, FrameworkElement>();
-        private readonly RadioButton navShort, navSettings, navUpdate;
+        private readonly RadioButton navCores, navShort, navSettings, navUpdate;
+        private readonly FrameworkElement coresAlert, rulesAlert;
         private readonly FrameworkElement emptyPane, detailPane, blockedCard, proofCard, coresCard, launchCard, steamPane, manualPane, launcherPane, modeBox, actionBar;
         private readonly Button save, delete, openSteam, makeShortcut, useLauncher, copyLine, restartSteam;
         private readonly FrameworkElement transferPane, importPane;
@@ -126,18 +133,39 @@ namespace ProcessLight
         private readonly TextBlock versionName, versionState, updateVersions, updateNotes, updateStatus;
         private readonly Button checkUpdate, installUpdate;
         private bool checkingUpdate, installingUpdate;
+        /// <summary>Erreur imprévue pendant la dernière recherche, ou null.</summary>
+        private string checkProblem;
         /// <summary>La nouvelle version est en place : il reste à fermer celle-ci.</summary>
         public event Action UpdateInstalled;
 
-        public MainWindow(RuleStore store, Engine engine, Topology topology, SteamLink link, ShortThreads shortThreads, Hotkeys hotkeys, Updater updater)
+        // Ce qui ne marche pas dans ProcessLight lui-même.
+        private readonly AutoStart startup;
+        private readonly FrameworkElement settingsAlert, problemCard, journalPane;
+        private readonly ItemsControl problemList;
+        private readonly TextBlock journalNote, autoStartProblem;
+
+        // Tout remettre comme avant.
+        private readonly Reset reset;
+        private readonly FrameworkElement settingsPane, settingsList, resetPane, resetExportCard, resetSteamCard, resetDoneCard;
+        private readonly TextBlock resetNote, resetLead, resetExportNote, resetDoneText, resetStatus;
+        private readonly Button openReset, resetConfirm, resetBack, resetSteam;
+        private readonly ItemsControl resetList;
+        private bool resetAsked;
+        /// <summary>L'utilisateur ferme ProcessLight pour de bon.</summary>
+        public event Action Quit;
+
+        public MainWindow(Watch watch, ShortThreads shortThreads, Hotkeys hotkeys, Updater updater, AutoStart startup, Reset reset)
         {
-            this.updater = updater;
+            this.watch = watch;
+            store = watch.Store;
+            engine = watch.Engine;
+            topology = watch.Topology;
+            link = watch.Link;
             this.shortThreads = shortThreads;
             this.hotkeys = hotkeys;
-            this.link = link;
-            this.store = store;
-            this.engine = engine;
-            this.topology = topology;
+            this.updater = updater;
+            this.startup = startup;
+            this.reset = reset;
 
             using (Stream xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
                 Window = (Window)XamlReader.Load(xaml);
@@ -211,12 +239,37 @@ namespace ProcessLight
             updateStatus = Find<TextBlock>("UpdateStatus");
             checkUpdate = Find<Button>("CheckUpdate");
             installUpdate = Find<Button>("InstallUpdate");
+            settingsAlert = Find<FrameworkElement>("SettingsAlert");
+            problemCard = Find<FrameworkElement>("ProblemCard");
+            problemList = Find<ItemsControl>("ProblemList");
+            journalPane = Find<FrameworkElement>("JournalPane");
+            journalNote = Find<TextBlock>("JournalNote");
+            autoStartProblem = Find<TextBlock>("AutoStartProblem");
+            settingsPane = Find<FrameworkElement>("SettingsPane");
+            settingsList = Find<FrameworkElement>("SettingsList");
+            openReset = Find<Button>("OpenReset");
+            resetNote = Find<TextBlock>("ResetNote");
+            resetPane = Find<FrameworkElement>("ResetPane");
+            resetLead = Find<TextBlock>("ResetLead");
+            resetExportCard = Find<FrameworkElement>("ResetExportCard");
+            resetExportNote = Find<TextBlock>("ResetExportNote");
+            resetSteamCard = Find<FrameworkElement>("ResetSteamCard");
+            resetSteam = Find<Button>("ResetSteam");
+            resetDoneCard = Find<FrameworkElement>("ResetDoneCard");
+            resetDoneText = Find<TextBlock>("ResetDoneText");
+            resetList = Find<ItemsControl>("ResetList");
+            resetBack = Find<Button>("ResetBack");
+            resetConfirm = Find<Button>("ResetConfirm");
+            resetStatus = Find<TextBlock>("ResetStatus");
+            coresAlert = Find<FrameworkElement>("CoresAlert");
+            rulesAlert = Find<FrameworkElement>("RulesAlert");
+            navCores = Find<RadioButton>("NavCores");
             navShort = Find<RadioButton>("NavShort");
             navSettings = Find<RadioButton>("NavSettings");
             navUpdate = Find<RadioButton>("NavUpdate");
-            pages[Find<RadioButton>("NavCores")] = Find<FrameworkElement>("CoresPage");
+            pages[navCores] = Find<FrameworkElement>("CoresPage");
             pages[navShort] = shortPane;
-            pages[navSettings] = Find<FrameworkElement>("SettingsPane");
+            pages[navSettings] = settingsPane;
             pages[navUpdate] = updatePane;
 
             var view = new ListCollectionView(rows);
@@ -235,6 +288,9 @@ namespace ProcessLight
             RefreshList();
             ShowShortThreads();
             ShowUpdate();
+            ShowProblems();
+            ShowAutoStart(null);
+            ShowReset();
         }
 
         public bool IsVisible { get { return Window.IsVisible; } }
@@ -344,12 +400,9 @@ namespace ProcessLight
                 if (row != null) Select(row.Exe);
             };
 
-            autoStart.IsChecked = AutoStart.Enabled;
-            OnToggled(autoStart, delegate
-            {
-                AutoStart.Enabled = autoStart.IsChecked == true;
-                SetChecked(autoStart, AutoStart.Enabled); // montre ce que Windows a vraiment retenu
-            });
+            OnToggled(autoStart, delegate { ShowAutoStart(autoStart.IsChecked == true); });
+            Find<Button>("OpenJournal").Click += delegate { Guard(delegate { Process.Start(watch.Journal.File); }, SayJournal); };
+            Find<Button>("JournalSeen").Click += delegate { watch.Journal.Clear(); SayJournal(null, false); ShowProblems(); };
 
             RoutedEventHandler mode = delegate
             {
@@ -368,11 +421,11 @@ namespace ProcessLight
             delete.Click += delegate { Guard(DeleteRule); };
             copyLine.Click += delegate { Guard(delegate { Clipboard.SetText(steamLine.Text); Say("Ligne copiée. Colle-la dans les options de lancement du jeu."); }); };
             openSteam.Click += delegate { Guard(delegate { Process.Start("steam://gameproperties/" + current.AppId); }); };
-            restartSteam.Click += delegate { RestartSteam(); };
+            restartSteam.Click += delegate { RestartSteam(Say, RefreshDetail); };
             useLauncher.Click += delegate { Guard(SaveRule); };
             makeShortcut.Click += delegate { Guard(MakeShortcut); };
 
-            exportRules.Click += delegate { Guard(ExportRules, SayTransfer); };
+            exportRules.Click += delegate { Guard(delegate { ExportRules(text => SayTransfer(text)); }, SayTransfer); };
             importRules.Click += delegate { Guard(PickImport, SayTransfer); };
             importConfirm.Click += delegate { Guard(ConfirmImport, SayImport); };
             Find<Button>("ImportCancel").Click += delegate { CloseImport(); };
@@ -389,16 +442,26 @@ namespace ProcessLight
 
             checkUpdate.Click += delegate { CheckUpdate(); };
             installUpdate.Click += delegate { InstallUpdate(); };
+
+            openReset.Click += delegate { OpenReset(); };
+            resetBack.Click += delegate { CloseReset(); };
+            Find<Button>("ResetExport").Click += delegate { Guard(delegate { ExportRules(text => SayExport(text, false)); }, SayExport); };
+            resetConfirm.Click += delegate { Guard(ConfirmReset, SayReset); };
+            resetSteam.Click += delegate { RestartSteam(SayReset, ShowReset); }; // le prochain passage termine le reste
+            Find<Button>("ResetQuit").Click += delegate { Action quit = Quit; if (quit != null) quit(); };
         }
 
         // ---- Liste ----
 
+        /// <param name="latest">Programmes ouverts, ou null si leur lecture a échoué : les derniers connus restent affichés.</param>
         public void Update(List<ProgramEntry> latest)
         {
-            entries = latest;
+            ShowProblems(); // en premier : si la suite échoue, l'erreur se verra au prochain passage
+            entries = latest ?? entries;
             ShowLoads(engine.CoreLoad);
             RefreshList();
             if (shortPane.IsVisible) ShowShortThreads(); // le mode d'alimentation a pu changer sans que la valeur change
+            ShowReset();
             if (selected != null)
             {
                 ProgramEntry live = entries.FirstOrDefault(e => Same(e.Exe, selected));
@@ -419,24 +482,20 @@ namespace ProcessLight
             var wanted = new List<Row>();
             transferPane.Visibility = Show(rulesTab);
             showAll.Visibility = Show(!rulesTab); // sans effet sur les règles
-            exportRules.IsEnabled = store.All().Count > 0;
 
-            if (rulesTab)
+            List<Row> ruled = store.All().Select(r => MakeRow(Watch.EntryOf(r, entries), r)).ToList();
+            exportRules.IsEnabled = ruled.Count > 0;
+            // Le programme en échec n'est peut-être pas dans la liste affichée : un point le signale sur l'onglet, un autre depuis les autres pages.
+            int failing = ruled.Count(r => r.Failing);
+            coresAlert.Visibility = rulesAlert.Visibility = Show(failing > 0);
+            navCores.ToolTip = failing == 0 ? null : Count(failing, "règle ne marche pas", "règles ne marchent pas");
+            AutomationProperties.SetHelpText(navCores, navCores.ToolTip as string ?? "");
+
+            if (rulesTab) wanted.AddRange(ruled);
+            else foreach (ProgramEntry e in entries)
             {
-                foreach (Rule rule in store.All())
-                {
-                    ProgramEntry live = entries.FirstOrDefault(e => Same(e.Exe, rule.Exe));
-                    var entry = live ?? new ProgramEntry { Exe = rule.Exe, Title = rule.Title, AppId = rule.AppId, Kind = rule.Protected ? Kind.Protected : Kind.Normal, Locked = Catalog.FindGame(rule.Exe) != null };
-                    wanted.Add(MakeRow(entry, rule));
-                }
-            }
-            else
-            {
-                foreach (ProgramEntry e in entries)
-                {
-                    Rule rule = store.Get(e.Exe);
-                    if (showAll.IsChecked == true || e.HasWindow || rule != null) wanted.Add(MakeRow(e, rule));
-                }
+                Row row = ruled.FirstOrDefault(r => Same(r.Exe, e.Exe));
+                if (row != null || showAll.IsChecked == true || e.HasWindow) wanted.Add(row ?? MakeRow(e, null));
             }
             wanted = wanted.Where(r => filter.Length == 0 || Contains(r.Title, filter) || Contains(r.Exe, filter))
                            .OrderBy(r => r.Entry.Kind == Kind.Protected ? 0 : 1)
@@ -461,6 +520,8 @@ namespace ProcessLight
         private Row MakeRow(ProgramEntry e, Rule rule)
         {
             var row = new Row(e.Exe, e.Kind == Kind.Protected ? "Jeux" : "Programmes") { Entry = e, HasRule = rule != null };
+            Proof proof = rule == null ? null : watch.ProofOf(rule, e);
+            row.Problem = proof != null && proof.Verdict == Verdict.Problem ? proof.Word : null;
             row.Title = e.Title;
             row.Sub = rule != null ? topology.Describe(rule.MaskValue) : e.Exe + (e.Count > 1 ? "  ×" + e.Count : "");
             row.Cpu = e.Count == 0 ? "Fermé" : e.Cpu >= 0.5 ? Math.Round(e.Cpu) + " %" : "";
@@ -485,6 +546,7 @@ namespace ProcessLight
                 row.Sub = fresh.Sub;
                 row.Cpu = fresh.Cpu;
                 row.HasRule = fresh.HasRule;
+                row.Problem = fresh.Problem;
             }
         }
 
@@ -510,7 +572,7 @@ namespace ProcessLight
             KnownGame known = Catalog.FindGame(exe);
             string seen = current.Family == "steam" ? null : current.Family;
             bool launcher = rule != null && rule.Protected ? !rule.UsesSteam
-                          : seen != null || (current.Family != "steam" && Steam.NameOf(current.AppId) == null);
+                          : seen != null || (current.Family != "steam" && engine.Steam.NameOf(current.AppId) == null);
             if (launcher && pendingFamily == null && pendingLauncher == null) pendingFamily = seen ?? (known == null ? null : known.Family);
             viaLauncher.IsChecked = launcher;
             viaSteam.IsChecked = !launcher;
@@ -543,7 +605,9 @@ namespace ProcessLight
 
             ShowPane(detailPane);
             dTitle.Text = current.Title;
-            dExe.Text = current.Exe + (current.Count == 0 ? "  ·  Fermé" : current.Count > 1 ? "  ·  " + current.Count + " processus" : "");
+            string file = current.File ?? (rule == null ? null : rule.File); // plusieurs programmes portent ce nom : on dit lequel
+            dExe.Text = current.Exe + (current.Count == 0 ? "  ·  Fermé" : current.Count > 1 ? "  ·  " + current.Count + " processus" : "") + (file == null ? "" : "  ·  " + Path.GetDirectoryName(file));
+            dExe.ToolTip = file;
 
             modeBox.Visibility = Show(!blocked);
             modeNormal.IsEnabled = !current.Locked;
@@ -570,6 +634,8 @@ namespace ProcessLight
             modeNote.Text = pendingProtected
                 ? "Le réglage s'applique au prochain lancement. ProcessLight ne touche pas au jeu : il note les cœurs donnés au lancement, sans relire le jeu ensuite."
                 : "Le réglage s'applique tout de suite, puis à chaque ouverture tant que ProcessLight tourne. Si c'est un jeu avec anticheat, choisis « Jeu protégé ».";
+            if (pendingProtected && rule == null && current.ByPlace)
+                modeNote.Text = "Il est rangé avec tes jeux" + (current.Place.Family == null ? "" : " " + Catalog.Family(current.Place.Family).Name) + " : ProcessLight le traite comme un jeu protégé. Si c'est un logiciel, choisis « Appli ».\n" + modeNote.Text;
 
             if (pendingProtected)
             {
@@ -578,7 +644,7 @@ namespace ProcessLight
                 steamPane.Visibility = Show(saved && steam);
                 launcherPane.Visibility = Show(!steam);
                 steamLine.Text = saved ? store.SteamLine(selected) : "";
-                openSteam.Visibility = Show(current.AppId > 0 && Steam.Folder != null);
+                openSteam.Visibility = Show(current.AppId > 0 && engine.Steam.IsReal && engine.Steam.Folder != null);
                 if (saved && steam) ShowSteamState(rule);
                 if (!steam) ShowLauncherState(rule);
             }
@@ -595,11 +661,9 @@ namespace ProcessLight
         /// <summary>Le seul statut du programme : ce que la règle enregistrée demande, et ce qui a été constaté.</summary>
         private void ShowProof(Rule rule)
         {
-            SteamLinkState steam = rule.UsesSteam ? link.StateOf(rule) : SteamLinkState.Manual;
-            Proof proof = Proof.Of(rule, current, store.LastTrace(rule), engine.LauncherOf(selected), steam, topology);
             ulong wanted = store.Outdated(rule) ? rule.MaskValue : topology.Clamp(rule.MaskValue);
             string preset = topology.Describe(wanted);
-            proofView.Show(Topology.List(wanted), presets.Any(p => p.Value == wanted) ? preset : "", proof);
+            proofView.Show(Topology.List(wanted), presets.Any(p => p.Value == wanted) ? preset : "", watch.ProofOf(rule, current));
         }
 
         /// <summary>Les lignes « Demandé » et « Constaté », communes aux programmes et aux threads courts.</summary>
@@ -672,30 +736,25 @@ namespace ProcessLight
         private void ShowSteamState(Rule rule)
         {
             SteamLinkState state = link.StateOf(rule);
-            manualPane.Visibility = Show(state == SteamLinkState.Manual);
-            restartSteam.Visibility = Show(state == SteamLinkState.Waiting);
+            manualPane.Visibility = Show(state == SteamLinkState.Manual || state == SteamLinkState.Failed);
+            restartSteam.Visibility = Show(state == SteamLinkState.Waiting || (state == SteamLinkState.Failed && link.HasWork));
             restartSteam.IsEnabled = !restarting;
             if (state == SteamLinkState.Ready) steamState.Text = "Lance le jeu depuis Steam, comme d'habitude.";
-            else if (state == SteamLinkState.Waiting)
-                steamState.Text = link.LastError == null
-                    ? "Steam doit être fermé pour que ProcessLight le règle. Il le fera tout seul dès que tu fermeras Steam, ou tout de suite si tu le redémarres. C'est à faire une seule fois."
-                    : "ProcessLight n'a pas pu régler Steam : " + link.LastError;
+            else if (state == SteamLinkState.Waiting) steamState.Text = "Steam doit être fermé pour que ProcessLight le règle. Il le fera tout seul dès que tu fermeras Steam, ou tout de suite si tu le redémarres. C'est à faire une seule fois.";
+            else if (state == SteamLinkState.Failed) steamState.Text = "ProcessLight n'arrive pas à régler Steam : " + link.LastError + "\nIl réessaie régulièrement. Tu peux aussi le faire à la main.";
             else steamState.Text = "ProcessLight ne peut pas régler ce jeu tout seul : Steam ne le connaît pas ici, ou il a déjà un lancement sur mesure.";
         }
 
-        private async void RestartSteam()
+        private async void RestartSteam(Action<string, bool> say, Action refresh)
         {
             restarting = true;
-            RefreshDetail();
-            Say("Steam se ferme, puis se rouvrira tout seul…");
-            string problem = null;
-            try { await Task.Run(() => Steam.RestartAround(() => link.Sync())); }
-            catch (IOException e) { problem = e.Message; }
-            catch (Win32Exception e) { problem = e.Message; }
+            refresh();
+            say("Steam se ferme, puis se rouvrira tout seul…", false);
+            string problem = await TryLater("le redémarrage de Steam", () => engine.Steam.RestartAround(() => link.Sync()));
             restarting = false;
-            if (problem == null) problem = link.HasWork ? link.LastError ?? "Steam s'est rouvert trop vite. Réessaie." : null;
-            if (problem == null) Say("Steam est réglé et se rouvre."); else Say("Impossible : " + problem, true);
-            RefreshDetail();
+            if (problem == null && link.HasWork) problem = link.LastError ?? "Steam s'est rouvert trop vite. Réessaie.";
+            if (problem == null) say("Steam est réglé et se rouvre.", false); else say("Impossible : " + problem, true);
+            refresh();
         }
 
         /// <summary>Réponse à un clic. Jamais en vert : cette couleur est réservée aux cœurs constatés.</summary>
@@ -719,7 +778,8 @@ namespace ProcessLight
                 MaskValue = pendingMask,
                 AppId = current.AppId,
                 Launcher = ByLauncher ? pendingFamily : null,
-                LauncherPath = ByLauncher ? pendingLauncher : null
+                LauncherPath = ByLauncher ? pendingLauncher : null,
+                File = current.File ?? (old == null ? null : old.File)
             });
             link.Sync();
             bool leavingGame = old != null && old.Protected && !pendingProtected;
@@ -732,12 +792,17 @@ namespace ProcessLight
         {
             Rule rule = store.Get(selected);
             if (rule == null) return;
-            store.Delete(selected);
+            List<Returned> back;
+            List<ProgramEntry> latest = engine.Delete(new[] { selected }, out back);
             if (rule.Protected) link.Sync();
             pendingMask = topology.All;
-            Update(engine.Tick());
-            Say(!rule.Protected ? "Règle supprimée, cœurs d'origine rendus."
-                : link.HasWork ? "Règle supprimée. ProcessLight nettoiera Steam dès qu'il sera fermé." : "Règle supprimée.");
+            Update(latest);
+            if (current.Count > 0) Select(selected); // sans règle, il retrouve le classement constaté : « Appli » ne doit pas rester coché sur un jeu
+            string owner = rule.Protected ? rule.LauncherName : rule.Title;
+            if (back.Any(b => b.Result == ApplyResult.Denied)) Say("Règle supprimée, mais Windows refuse de rendre ses cœurs à " + owner + ". Ferme-le puis rouvre-le.", true);
+            else if (back.Any(b => b.Unknown)) Say("Règle supprimée. Cœurs d'origine inconnus : tous les cœurs sont rendus" + (rule.Protected ? " à " + owner : "") + ".");
+            else if (back.Count > 0) Say("Règle supprimée, cœurs d'origine rendus" + (rule.Protected ? " à " + owner : "") + ".");
+            else Say(link.HasWork ? "Règle supprimée. ProcessLight nettoiera Steam dès qu'il sera fermé." : "Règle supprimée.");
         }
 
         private void PickLauncher()
@@ -747,7 +812,7 @@ namespace ProcessLight
                 dialog.InitialDirectory = Path.GetDirectoryName(pendingLauncher);
             if (dialog.ShowDialog(Window) != true) return;
             string exe = Path.GetFileName(dialog.FileName);
-            LauncherFamily family = Catalog.FamilyOf(exe);
+            LauncherFamily family = Catalog.FamilyOf(exe, dialog.FileName);
             LauncherStatus state = engine.LauncherOf(selected);
             bool denied = state != null && state.State == LauncherState.Denied;
             if (!Rule.AcceptsLauncher(current.Exe, exe))
@@ -771,27 +836,38 @@ namespace ProcessLight
 
         private void Guard(Action action) { Guard(action, Say); }
 
-        private static void Guard(Action action, Action<string, bool> say)
+        private void Guard(Action action, Action<string, bool> say)
         {
-            try { action(); }
+            string problem = Try("cette action", action);
+            if (problem != null) say("Impossible : " + problem, true);
+        }
+
+        /// <summary>Exécute l'action. Une erreur se dit là où l'utilisateur a cliqué ; si rien ne l'avait prévue, elle va aussi au journal.</summary>
+        /// <returns>La raison de l'échec, ou null.</returns>
+        private string Try(string during, Action action)
+        {
+            try { action(); return null; }
             catch (Exception e)
             {
-                if (!(e is IOException || e is UnauthorizedAccessException || e is ExternalException || e is ArgumentException || e is FormatException)) throw;
-                say("Impossible : " + e.Message, true);
+                if (!(Disk.Refused(e) || e is ExternalException || e is ArgumentException || e is FormatException)) watch.Journal.Add(during, e);
+                return e.Message;
             }
         }
+
+        /// <summary>Comme Try, sans bloquer la fenêtre.</summary>
+        private Task<string> TryLater(string during, Action action) { return Task.Run(() => Try(during, action)); }
 
         // ---- Import et export ----
 
         private const string RuleFilter = "Règles ProcessLight (*.json)|*.json";
 
-        private void ExportRules()
+        private void ExportRules(Action<string> say)
         {
             var dialog = new Microsoft.Win32.SaveFileDialog { Title = "Exporter les règles", Filter = RuleFilter, FileName = "Règles ProcessLight " + DateTime.Now.ToString("yyyy-MM-dd") + ".json" };
             if (dialog.ShowDialog(Window) != true) return;
             List<Rule> rules = store.All();
             RuleFile.Export(dialog.FileName, rules, topology);
-            SayTransfer(Count(rules.Count, "règle exportée", "règles exportées") + " dans « " + Path.GetFileName(dialog.FileName) + " ».");
+            say(Count(rules.Count, "règle exportée", "règles exportées") + " dans « " + Path.GetFileName(dialog.FileName) + " ».");
         }
 
         private void PickImport()
@@ -897,19 +973,21 @@ namespace ProcessLight
         {
             int? asked = shortThreads.Asked, inForce = shortThreads.InForce;
             Proof proof = Proof.OfShortThreads(shortThreads);
-            string now = !shortThreads.Supported ? "Absent de ce Windows" : inForce.HasValue ? ShortThreads.NameOf(inForce.Value) : null;
-            bool alert = shortThreads.Supported && proof.Verdict == Verdict.Problem;
+            string refusal = shortThreads.Refusal;
+            bool usable = shortThreads.Supported && refusal == null;
+            string now = refusal != null ? "Illisible" : !shortThreads.Supported ? "Absent de ce Windows" : inForce.HasValue ? ShortThreads.NameOf(inForce.Value) : null;
+            bool alert = (usable || refusal != null) && proof.Verdict == Verdict.Problem;
             shortAlert.Visibility = Show(alert); // visible depuis toutes les pages
             navShort.ToolTip = now == null ? null : alert ? now + "  ·  " + proof.Word : now;
             AutomationProperties.SetHelpText(navShort, navShort.ToolTip as string ?? "");
             if (shortPane.Visibility != Visibility.Visible) return;
 
-            shortPlan.Text = "Tout le PC  ·  Mode d'alimentation « " + shortThreads.PlanName + " »";
-            shortProof.Show(asked.HasValue ? ShortThreads.NameOf(asked.Value) : "Rien", "", proof);
+            shortPlan.Text = "Tout le PC" + (refusal == null ? "  ·  Mode d'alimentation « " + shortThreads.PlanName + " »" : "");
+            shortProof.Show(asked.HasValue ? ShortThreads.NameOf(asked.Value) : shortThreads.FileRefusal != null ? "Inconnu" : "Rien", "", proof);
             int shown = ShortShown;
-            for (int i = 0; i < shortChoices.Count; i++) { SetChecked(shortChoices[i], i == shown); shortChoices[i].IsEnabled = shortThreads.Supported; }
+            for (int i = 0; i < shortChoices.Count; i++) { SetChecked(shortChoices[i], i == shown); shortChoices[i].IsEnabled = usable; }
 
-            shortKeys.IsEnabled = shortThreads.Supported;
+            shortKeys.IsEnabled = usable;
             SetChecked(shortKeys, hotkeys.Enabled);
             string problem = hotkeys.Taken.Count > 0 ? string.Join(" et ", hotkeys.Taken) + (hotkeys.Taken.Count > 1 ? " sont déjà pris" : " est déjà pris") + " par un autre programme."
                            : hotkeys.LastError != null ? "Dernier raccourci refusé par Windows : " + hotkeys.LastError : null;
@@ -917,11 +995,12 @@ namespace ProcessLight
             shortKeysProblem.Visibility = Show(problem != null);
 
             bool dirty = shown != inForce || (asked.HasValue && shown != asked);
-            shortApply.IsEnabled = shortThreads.Supported && dirty;
+            shortApply.IsEnabled = usable && dirty;
             shortRestore.Visibility = Show(shortThreads.CanRestore);
             if (shortMessage != null) return;
-            ShortThreads.Backup original = shortThreads.Original;
+            ShortThreads.Backup original = refusal == null ? shortThreads.Original : null;
             shortStatus.Text = shortThreads.RecoveredFrom != null ? "Réglages illisibles, mis de côté ici : " + shortThreads.RecoveredFrom
+                             : !usable || shortThreads.FileRefusal != null ? ""
                              : dirty ? "Choix non appliqué"
                              : original != null ? "Valeur d'origine : " + original.Text : "ProcessLight n'a rien changé";
             shortStatus.Foreground = (Brush)Window.FindResource("Muted");
@@ -943,7 +1022,7 @@ namespace ProcessLight
             if (checkingUpdate || installingUpdate) return;
             checkingUpdate = true;
             ShowUpdate();
-            await Task.Run(() => updater.Check());
+            checkProblem = await TryLater("la recherche de mise à jour", updater.Check);
             checkingUpdate = false;
             ShowUpdate();
         }
@@ -961,7 +1040,7 @@ namespace ProcessLight
             checkUpdate.IsEnabled = !checkingUpdate && !installingUpdate;
             versionName.Text = "Version " + updater.Current;
             versionState.Visibility = Show(updater.Enabled);
-            versionState.Text = checkingUpdate ? "Recherche…" : updater.LastError ?? (release != null ? "Version " + release.Name + " disponible" : "À jour");
+            versionState.Text = checkingUpdate ? "Recherche…" : checkProblem ?? updater.LastError ?? (release != null ? "Version " + release.Name + " disponible" : "À jour");
             if (release == null)
             {
                 if (navUpdate.IsChecked == true) navSettings.IsChecked = true; // version retirée entre-temps
@@ -979,11 +1058,12 @@ namespace ProcessLight
             installingUpdate = true;
             ShowUpdate();
             SayUpdate("Téléchargement…", false);
-            string problem = null;
-            try { await Task.Run(() => updater.Install(release)); }
-            catch (System.Net.WebException) { problem = "GitHub est injoignable. Réessaie."; }
-            catch (IOException e) { problem = e.Message; }
-            catch (UnauthorizedAccessException) { problem = "Windows refuse de modifier le dossier de ProcessLight. Déplace le programme ailleurs, par exemple sur le Bureau."; }
+            string problem = await TryLater("la mise à jour", delegate
+            {
+                try { updater.Install(release); }
+                catch (System.Net.WebException) { throw new IOException("GitHub est injoignable. Réessaie."); }
+                catch (UnauthorizedAccessException) { throw new IOException("Windows refuse de modifier le dossier de ProcessLight. Déplace le programme ailleurs, par exemple sur le Bureau."); }
+            });
             installingUpdate = false;
             ShowUpdate();
             if (problem != null) { SayUpdate("Impossible : " + problem, true); return; }
@@ -995,6 +1075,135 @@ namespace ProcessLight
         {
             updateStatus.Text = text;
             updateStatus.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Text");
+        }
+
+        // ---- Réglages ----
+
+        /// <summary>Montre ce dont parle une alerte : la règle du programme, ou ce qui ne marche pas dans ProcessLight lui-même.</summary>
+        public void Open(Alert alert)
+        {
+            if (alert.Exe == null) { navSettings.IsChecked = true; CloseReset(); return; }
+            navCores.IsChecked = true;
+            tabRules.IsChecked = true;
+            search.Text = "";
+            Select(alert.Exe);
+            RefreshList();
+            if (list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem);
+        }
+
+        /// <summary>Ce qui ne marche pas dans ProcessLight lui-même. Le point rouge se voit depuis toutes les pages.</summary>
+        private void ShowProblems()
+        {
+            List<Alert> errors = watch.Errors;
+            List<string> lines = watch.Troubles.Concat(errors).Select(a => a.Text).ToList();
+            problemCard.Visibility = settingsAlert.Visibility = Show(lines.Count > 0);
+            navSettings.ToolTip = lines.Count == 0 ? null : Count(lines.Count, "problème", "problèmes");
+            AutomationProperties.SetHelpText(navSettings, navSettings.ToolTip as string ?? "");
+            var shown = problemList.ItemsSource as List<string>;
+            if (shown == null || !shown.SequenceEqual(lines)) problemList.ItemsSource = lines;
+            journalPane.Visibility = Show(errors.Count > 0);
+        }
+
+        private void SayJournal(string text, bool bad)
+        {
+            journalNote.Text = text ?? "";
+            journalNote.Visibility = Show(text != null);
+        }
+
+        /// <param name="wanted">Ce que l'utilisateur vient de choisir, ou null pour seulement montrer l'état actuel.</param>
+        private void ShowAutoStart(bool? wanted)
+        {
+            string problem = wanted.HasValue ? Try("le changement du démarrage avec Windows", delegate { startup.Enabled = wanted.Value; }) : null;
+            bool on = false;
+            problem = Try("la lecture du démarrage avec Windows", delegate { on = startup.Enabled; }) ?? problem;
+            SetChecked(autoStart, on); // ce que Windows a vraiment retenu
+            autoStartProblem.Text = "Windows refuse : " + problem;
+            autoStartProblem.Visibility = Show(problem != null);
+        }
+
+        // ---- Tout remettre comme avant ----
+
+        /// <summary>L'utilisateur a cette page sous les yeux.</summary>
+        public bool ShowsReset { get { return resetPane.IsVisible; } }
+
+        public void OpenReset()
+        {
+            navSettings.IsChecked = true;
+            settingsList.Visibility = Visibility.Collapsed;
+            resetPane.Visibility = Visibility.Visible;
+            Find<ScrollViewer>("ResetScroll").ScrollToTop();
+            resetConfirm.Visibility = Visibility.Collapsed;
+            SayReset("", false);
+            SayExport("Tu pourras les remettre plus tard avec « Importer… ».", false);
+            ShowReset();
+        }
+
+        private void CloseReset()
+        {
+            resetPane.Visibility = Visibility.Collapsed;
+            settingsList.Visibility = Visibility.Visible;
+            ShowAutoStart(null);
+        }
+
+        private void ConfirmReset()
+        {
+            reset.Start(entries);
+            selected = null; // sa règle n'existe plus : l'ancien choix ne doit pas pouvoir être réenregistré par mégarde
+            ShowPane(emptyPane);
+            SayShort(null, false);
+            SayTransfer(null);
+            ShowAutoStart(null);
+            RefreshList();
+            ShowReset();
+        }
+
+        private void ShowReset()
+        {
+            if (resetAsked != reset.Asked) ShowAutoStart(null); // terminé pendant qu'on regardait ailleurs : l'interrupteur a changé
+            resetAsked = reset.Asked;
+            openReset.Content = reset.Asked ? "Voir ce qui reste" : "Tout remettre comme avant…";
+            resetNote.Text = reset.Asked ? "Commencé, mais pas encore terminé." : "Supprime tes règles et annule ce que ProcessLight a réglé dans Steam et dans Windows. À faire avant de supprimer ProcessLight.";
+            if (resetPane.Visibility != Visibility.Visible || settingsPane.Visibility != Visibility.Visible) return;
+
+            List<ResetStep> steps = reset.Look(entries);
+            int left = steps.Count(s => !s.Settled);
+            bool asked = reset.Asked;
+            resetLead.Text = !asked && left > 0 ? "Voici ce qui va changer. Rien n'est fait avant que tu confirmes."
+                           : asked ? "Il reste " + Count(left, "étape", "étapes") + ". ProcessLight termine tout seul tant qu'il est ouvert, et reprend là où il en était si tu le rouvres."
+                           : reset.Finished ? "C'est terminé." : "ProcessLight ne modifie rien en ce moment.";
+            resetExportCard.Visibility = Show(!asked && left > 0 && store.All().Count > 0);
+            resetSteamCard.Visibility = Show(reset.WaitsForSteam || (asked && restarting));
+            resetSteam.IsEnabled = !restarting;
+            // La seule condition : plus rien de ce que ProcessLight a réglé ne dépend de lui, d'après ce qui vient d'être relu.
+            resetDoneCard.Visibility = Show(left == 0);
+            if (left == 0) resetDoneText.Text = "Quitte-le d'abord, puis supprime :\n" + string.Join("\n", OwnFiles());
+            resetBack.Content = asked || left == 0 ? "Retour" : "Annuler";
+            if (!asked && left > 0) resetConfirm.Visibility = Visibility.Visible;
+            else if (resetConfirm.Visibility == Visibility.Visible) resetConfirm.Visibility = Visibility.Hidden; // sa place reste vide : un double-clic ne doit rien déclencher d'autre
+            var shown = resetList.ItemsSource as List<ResetStep>;
+            Func<ResetStep, string> content = s => s.Title + "|" + s.Word + "|" + s.Text;
+            if (shown == null || !shown.Select(content).SequenceEqual(steps.Select(content))) resetList.ItemsSource = steps;
+        }
+
+        /// <summary>Tout ce que ProcessLight a sur ce PC.</summary>
+        private List<string> OwnFiles()
+        {
+            var files = new List<string> { Assembly.GetExecutingAssembly().Location, store.DataDirectory };
+            string former = Path.Combine(Path.GetDirectoryName(store.DataDirectory), FormerName.Name);
+            if (Directory.Exists(former) && Path.GetFileName(store.DataDirectory) == "ProcessLight") files.Add(former);
+            return files;
+        }
+
+        private void SayReset(string text, bool bad)
+        {
+            resetStatus.Text = text;
+            resetStatus.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Text");
+        }
+
+        private void SayExport(string text, bool bad)
+        {
+            resetExportNote.Text = text;
+            resetExportNote.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Muted");
         }
 
         // ---- Divers ----
