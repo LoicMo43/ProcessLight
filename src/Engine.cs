@@ -199,12 +199,12 @@ namespace ProcessLight
         {
             if (!string.IsNullOrEmpty(rule.LauncherPath)) return rule.LauncherPath;
             string open;
-            lock (gate) open = FirstOpen(last.Where(p => Visible(p) && rule.Launches(p)));
+            lock (gate) open = FirstOpen(rule, last.Where(p => Visible(p) && rule.Launches(p)));
             return open ?? Files.Find(rule.Launcher);
         }
 
-        /// <summary>Un launcher ouvre souvent d'autres programmes à lui : c'est le premier ouvert qu'il faudra rouvrir.</summary>
-        private static string FirstOpen(IEnumerable<ProcInfo> opened) { return opened.Where(p => p.Path != null).OrderBy(p => p.CreateTime).Select(p => NtPath.ToDos(p.Path)).FirstOrDefault(f => f != null); }
+        /// <summary>Un launcher ouvre souvent d'autres programmes à lui : ses assistants connus ne comptent pas, et c'est le premier ouvert des autres qu'il faudra rouvrir.</summary>
+        private static string FirstOpen(Rule rule, IEnumerable<ProcInfo> opened) { return opened.Where(p => p.Path != null && Catalog.Family(rule.Launcher).Opens(p.Name)).OrderBy(p => p.CreateTime).Select(p => NtPath.ToDos(p.Path)).FirstOrDefault(f => f != null); }
 
         /// <summary>Dernier démarrage noté pour cette règle (RuleStore.LastTrace), complété par ce qu'on a vu du jeu depuis.</summary>
         public LaunchTrace TraceOf(Rule rule)
@@ -420,7 +420,7 @@ namespace ProcessLight
                 ulong wanted = topology.Clamp(r.MaskValue), owned = topology.Clamp(owner.MaskValue);
                 status.Held = held[r.LauncherKey];
                 List<ProcInfo> opened = all.Where(p => Visible(p) && r.Launches(p)).ToList();
-                if (string.IsNullOrEmpty(r.LauncherPath) && opened.Count > 0) Files.Note(r.Launcher, FirstOpen(opened)); // une fois fermé, on saura le rouvrir
+                if (string.IsNullOrEmpty(r.LauncherPath) && opened.Count > 0) Files.Note(r.Launcher, FirstOpen(r, opened)); // une fois fermé, on saura le rouvrir
                 LaunchTrace shortcut = r.Locks ? store.LastLaunch(r.Exe) : null; // le raccourci pris en dernier
                 if (shortcut != null && status.Held == 0)
                 {

@@ -31,7 +31,7 @@ namespace ProcessLight
         private readonly Dictionary<string, string> signaled = new Dictionary<string, string>();
         private readonly HashSet<string> told = new HashSet<string>();
         private readonly Func<DateTime> clock;
-        private DateTime retryFiles;
+        private DateTime retryFiles, retryLaunchers;
 
         /// <summary>Problèmes à annoncer, trouvés au dernier passage.</summary>
         public List<Alert> News { get; private set; }
@@ -61,6 +61,11 @@ namespace ProcessLight
             {
                 retryFiles = clock() + RetryDelay;
                 Journal.Guard("l'écriture des fichiers de lancement", Store.RetryLaunchFiles);
+            }
+            if (Engine.Files.LastError != null && clock() >= retryLaunchers)
+            {
+                retryLaunchers = clock() + RetryDelay;
+                Journal.Guard("la note de l'emplacement des launchers", delegate { Engine.Files.Retry(Store.All().Where(r => r.LauncherKey != null && string.IsNullOrEmpty(r.LauncherPath)).Select(r => r.Launcher).ToList()); });
             }
             // Fenêtre fermée, ni appli ni launcher à régler, et rien à rendre : on ne regarde même pas la liste des programmes.
             if (windowVisible || Store.NeedsWatching || Engine.HasOriginals || Engine.OriginalsError != null || Engine.Folders.LastError != null)
@@ -169,7 +174,7 @@ namespace ProcessLight
         private void TellAside()
         {
             if (Store.RecoveredFrom != null && told.Add(Store.RecoveredFrom))
-                Journal.Add("Le fichier de règles était illisible. Il a été mis de côté ici : " + Store.RecoveredFrom);
+                Journal.Add(Store.Loss);
             if (Engine.OriginalsAside != null && told.Add(Engine.OriginalsAside))
                 Journal.Add("Les cœurs d'origine notés étaient illisibles : les applis déjà réglées retrouveront tous les cœurs. Le fichier a été mis de côté ici : " + Engine.OriginalsAside);
         }

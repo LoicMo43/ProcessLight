@@ -188,8 +188,10 @@ namespace ProcessLight
         private readonly Dictionary<string, Rule> rules = new Dictionary<string, Rule>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> launchErrors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Renseigné si le fichier de règles était illisible et a été mis de côté.</summary>
+        /// <summary>Renseigné si le fichier de règles, ou une partie, était illisible : c'est là que l'ancien a été mis de côté.</summary>
         public string RecoveredFrom { get; private set; }
+        /// <summary>Les règles perdues avec lui, à dire à l'utilisateur ; null si rien n'a été perdu.</summary>
+        public string Loss { get; private set; }
         /// <summary>Fichiers de lancement que le disque a refusés, et pourquoi : le jeu partirait avec ses anciens cœurs, ou pas du tout.</summary>
         public List<KeyValuePair<string, string>> LaunchErrors { get { lock (gate) return launchErrors.ToList(); } }
 
@@ -424,14 +426,26 @@ namespace ProcessLight
             string aside;
             List<Rule> loaded = Disk.Load<List<Rule>>(file, out aside) ?? new List<Rule>();
             RecoveredFrom = aside;
+            if (aside != null) Loss = "Le fichier de règles était illisible. Il a été mis de côté ici : " + aside;
+            var broken = new List<string>();
             foreach (Rule rule in loaded)
             {
-                if (rule == null || string.IsNullOrEmpty(rule.Exe) || rule.MaskValue == 0) continue;
+                if (rule == null || string.IsNullOrEmpty(rule.Exe) || rule.MaskValue == 0)
+                {
+                    broken.Add(rule == null ? "sans nom" : new[] { rule.Title, rule.Exe, "sans nom" }.First(n => !string.IsNullOrEmpty(n)));
+                    continue;
+                }
                 rule.Title = Catalog.TitleFor(rule.Exe, rule.Title);
                 if (Catalog.FindGame(rule.Exe) != null) rule.Protected = true;
                 rules[rule.Exe] = rule;
                 if (rule.Protected) TryWriteLaunchFile(rule.Exe);
             }
+            if (broken.Count == 0) return;
+            // La prochaine modification les effacerait : le fichier est copié avant.
+            RecoveredFrom = Disk.KeepCopy(file);
+            Loss = (broken.Count == 1 ? "Une règle était illisible, elle est à refaire : " : broken.Count + " règles étaient illisibles, elles sont à refaire : ") + string.Join(", ", broken) + ". Le fichier d'avant a été copié ici : " + RecoveredFrom;
+            try { Persist(); } // pour ne le dire qu'une fois
+            catch (Exception e) { if (!Disk.Refused(e)) throw; } // ce sera redit au prochain démarrage
         }
 
         private void Persist()

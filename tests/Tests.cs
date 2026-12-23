@@ -923,6 +923,57 @@ namespace ProcessLight.Tests
             }
         }
 
+        /// <summary>Le fichier se lit, mais pas une de ses règles : elle est nommée, et le fichier d'avant est gardé.</summary>
+        private static void Test_regle_abimee_signalee_et_gardee_de_cote()
+        {
+            Topology t = Topology.Detect();
+            Func<RuleStore, Watch> watching = s => Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, null, () => false, id => false), t);
+            var damages = new Dictionary<string, Func<string, string>>
+            {
+                { "coeurs", text => text.Replace("\"Mask\":\"2\"", "\"Mask\":\"é2\"") },
+                { "sans-coeur", text => text.Replace("\"Mask\":\"2\"", "\"Mask\":null") },
+                { "sans-programme", text => text.Replace("\"Exe\":\"discord.exe\"", "\"Exe\":\"\"") },
+                { "vide", text => "[null," + text.Substring(1) }
+            };
+            foreach (var damage in damages)
+            {
+                string name = "regle-abimee-" + damage.Key;
+                bool named = damage.Key != "vide";
+                RuleStore s = Store(name);
+                s.Save(new Rule { Exe = "discord.exe", Title = "Discord", MaskValue = 2 });
+                s.Save(new Rule { Exe = "b.exe", Title = "Appli B", MaskValue = 1 });
+                string file = Path.Combine(s.DataDirectory, "regles.json"), before = File.ReadAllText(file), after = damage.Value(before);
+                True(before != after, "fichier abîmé"); File.WriteAllText(file, after);
+
+                // Windows refuse de réécrire le fichier : ProcessLight démarre quand même, et rien n'est effacé.
+                File.SetAttributes(file, FileAttributes.ReadOnly);
+                s = Store(name);
+                True(s.RecoveredFrom != null, damage.Key + " : signalée, fichier protégé"); Equal(after, File.ReadAllText(file));
+                File.SetAttributes(file, FileAttributes.Normal); File.SetAttributes(s.RecoveredFrom, FileAttributes.Normal); File.Delete(s.RecoveredFrom);
+
+                s = Store(name);
+                Equal(named ? 1 : 2, s.All().Count); Equal(1UL, s.Get("b.exe").MaskValue);
+                True(s.RecoveredFrom != null, damage.Key + " : signalée"); Equal(after, File.ReadAllText(s.RecoveredFrom));
+                string told = watching(s).Errors.Single().Text;
+                True(told.Contains(s.RecoveredFrom) && told.Contains(named ? "Discord" : "sans nom"), told);
+
+                // Dit une fois, pas à chaque démarrage.
+                s = Store(name);
+                Equal(null, s.RecoveredFrom); Equal(1, Directory.GetFiles(s.DataDirectory, "*.illisible").Length);
+            }
+
+            // Plus aucune règle lisible : la liste vide dit pourquoi.
+            RuleStore alone = Store("regle-abimee-seule");
+            alone.Save(new Rule { Exe = "discord.exe", Title = "Discord", MaskValue = 2 });
+            string only = Path.Combine(alone.DataDirectory, "regles.json");
+            File.WriteAllText(only, damages["coeurs"](File.ReadAllText(only)));
+            alone = Store("regle-abimee-seule");
+            MainWindow ui = Ui(watching(alone), Short("regle-abimee-seule", new FakePower()));
+            string shown = Part<TextBlock>(ui, "ListEmpty").Text;
+            True(alone.RecoveredFrom != null && shown.Contains("Discord") && shown.Contains(alone.RecoveredFrom), shown);
+            ui.Window.Close();
+        }
+
         private static void Test_regle_sans_coeur_refusee()
         {
             Throws<ArgumentException>(delegate { Store("vide").Save(new Rule { Exe = "a.exe", MaskValue = 0 }); });
@@ -2323,7 +2374,7 @@ namespace ProcessLight.Tests
 
             // Seulement une icône, rangée dans un dossier du menu Démarrer, au milieu d'autres et d'une abîmée.
             string menu = Directory.CreateDirectory(Path.Combine(work, @"trouve menu\Epic")).FullName, epic = Empty(@"trouve\epic", "EpicGamesLauncher.exe");
-            File.WriteAllText(Path.Combine(menu, "abîmé.lnk"), "x"); Shortcut.Create(menu, "Absent", Path.Combine(work, "EpicGamesLauncher.exe"), moved); Equal(null, find("epic"));
+            File.WriteAllText(Path.Combine(menu, "abîmé.lnk"), "x"); Shortcut.Create(menu, "Absent", Path.Combine(work, @"trouve\parti\EpicGamesLauncher.exe"), moved); Equal(null, find("epic"));
             Shortcut.Create(menu, "Epic", epic, epic); Equal(epic, find("epic"));
             // Le raccourci d'une version d'avant : le launcher montré à l'époque ne sera pas redemandé.
             Shortcut.Create(Directory.CreateDirectory(Path.Combine(work, "trouve bureau")).FullName, "Escape from Tarkov", s.LaunchFile("EscapeFromTarkov.exe"), moved); Equal(moved, find("bsg"));
@@ -2381,6 +2432,67 @@ namespace ProcessLight.Tests
                 s.Save(new Rule { Exe = "jeurouvert2.exe", Title = "Autre jeu", Protected = true, MaskValue = t.WithoutSmt, CoreLock = true, Launcher = family.Id });
                 Equal("Ouvrir " + family.Name + " avec le verrou (Autre jeu), Ouvrir " + family.Name + " avec le verrou (Jeu rouvert)", string.Join(", ", watch.Launchers.Select(l => l.Text)));
                 KillAll(name); engine.Locks.Dispose(); ui.Window.Close();
+            }
+        }
+
+        /// <summary>Un launcher ouvre aussi des assistants. En rouvrir un n'ouvrirait pas le launcher : ils ne sont ni retenus ni proposés, même vus seuls ou en premier.</summary>
+        private static void Test_assistant_jamais_pris_pour_le_launcher()
+        {
+            NotOpen(p => Catalog.FamilyOf(p.Name) == Catalog.Family("epic"));
+            Topology t = Topology.Detect();
+            RuleStore s = Store("assistant");
+            var engine = new Engine(s, t, null, null, FakePc(s, "assistant"));
+            var rule = new Rule { Exe = "jeuassistant.exe", Title = "Jeu", Protected = true, MaskValue = t.WithoutCore0, Launcher = "epic" };
+            s.Save(rule);
+
+            Process helper = Fake("EpicWebHelper.exe", "--dormir 30"); engine.Tick();
+            Equal(t.WithoutCore0, Mask(helper)); // il reçoit quand même les cœurs du launcher
+            Equal(null, engine.LauncherFile(rule));
+            Process main = Fake("EpicGamesLauncher.exe", "--dormir 30"); engine.Tick();
+            Equal(Copy("EpicGamesLauncher.exe"), engine.LauncherFile(rule)); // l'assistant est pourtant ouvert depuis plus longtemps
+            foreach (Process p in new[] { helper, main }) { p.Kill(); p.WaitForExit(2000); }
+            engine.Tick(); Equal(Copy("EpicGamesLauncher.exe"), engine.LauncherFile(rule));
+
+            // Retenu à tort par la 1.5.1 : la note est corrigée dès que le vrai launcher est vu.
+            string note = Path.Combine(s.DataDirectory, "launchers.json");
+            File.WriteAllText(note, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new Dictionary<string, string> { { "epic", Copy("EpicWebHelper.exe") } }));
+            LauncherFiles files = FakePc(s, "assistant"); Equal(null, files.Find("epic"));
+            files.Note("epic", Copy("EpicGamesLauncher.exe")); Equal(Copy("EpicGamesLauncher.exe"), FakePc(s, "assistant").Find("epic"));
+
+            // Les autres launchers, d'après leurs noms de fichiers.
+            foreach (string other in new[] { "ea|EALaunchHelper", "ea|EABackgroundService", "ubisoft|UplayWebCore", "gog|GalaxyClient Helper", "gog|GalaxyClientService" })
+            {
+                files.Note(other.Split('|')[0], Empty(@"assistant\faux", other.Split('|')[1] + ".exe")); Equal(null, files.Find(other.Split('|')[0]));
+            }
+            foreach (string real in new[] { "bsg|BsgLauncher", "ea|EADesktop", "ubisoft|UbisoftConnect", "battlenet|Battle.net", "gog|GalaxyClient", "rockstar|RockstarGamesLauncher" })
+            {
+                string file = Empty(@"assistant\vrais", real.Split('|')[1] + ".exe"); files.Note(real.Split('|')[0], file); Equal(file, files.Find(real.Split('|')[0]));
+            }
+        }
+
+        private static void Test_alerte_des_launchers_partie_une_fois_reglee()
+        {
+            Topology t = Topology.Detect();
+            LauncherFamily family = FreeFamily();
+            string launcher = Empty("alerte launchers", family.Exes[0].TrimEnd('*') + ".exe");
+            foreach (bool deleted in new[] { false, true }) // le fichier se libère, ou plus aucune règle n'a besoin de ce launcher
+            {
+                string id = "alerte-launchers-" + deleted;
+                DateTime now = DateTime.UtcNow;
+                RuleStore s = Store(id);
+                Watch watch = Watching(s, new Engine(s, t, null, null, FakePc(s, id)), new SteamLink(s, s.DataDirectory, null, () => false, x => false), t, () => now);
+                Func<int> alerts = () => watch.Troubles.Count(a => a.Text.StartsWith("ProcessLight n'arrive pas à retenir où sont tes launchers : "));
+                Action later = delegate { now = now.AddSeconds(31); watch.Pass(false); };
+                s.Save(new Rule { Exe = "jeualerte.exe", Title = "Jeu", Protected = true, MaskValue = t.WithoutCore0, Launcher = family.Id });
+                string note = Path.Combine(s.DataDirectory, "launchers.json");
+                File.WriteAllText(note, "{}"); File.SetAttributes(note, FileAttributes.ReadOnly);
+
+                watch.Engine.Files.Note(family.Id, launcher); Equal(1, alerts());
+                later(); later(); Equal(1, alerts()); // toujours refusé : ça se voit encore
+                if (deleted) s.Delete("jeualerte.exe"); else File.SetAttributes(note, FileAttributes.Normal);
+                later(); Equal(0, alerts()); // le launcher est fermé depuis longtemps
+                File.SetAttributes(note, FileAttributes.Normal);
+                Equal(deleted ? null : launcher, FakePc(s, id).Find(family.Id));
             }
         }
 

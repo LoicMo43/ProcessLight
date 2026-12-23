@@ -37,6 +37,11 @@ namespace ProcessLight
         public string[] Vague = new string[0];
         /// <summary>Fin du chemin de ce dossier.</summary>
         public string Home;
+        /// <summary>Programmes que ce launcher ouvre pour lui. Ils reçoivent ses cœurs, mais les ouvrir n'ouvrirait pas le launcher.</summary>
+        public string[] Helpers = new string[0];
+        /// <summary>Noms des fichiers qui ouvrent ce launcher. « GalaxyClient* » désigne aussi ses assistants : seul le nom exact l'ouvre.</summary>
+        public IEnumerable<string> Openers { get { return Exes.Concat(Vague).Select(n => n.TrimEnd('*')).Except(Helpers, StringComparer.OrdinalIgnoreCase); } }
+        public bool Opens(string exe) { return Openers.Contains(Catalog.BaseName(exe), StringComparer.OrdinalIgnoreCase); }
         public LauncherFamily(string id, string name, bool adjustable, params string[] exes) { Id = id; Name = name; Adjustable = adjustable; Exes = exes; }
     }
 
@@ -105,9 +110,9 @@ namespace ProcessLight
             // Steam a mieux : une option de lancement par jeu (SteamConfig.cs).
             new LauncherFamily("steam", "Steam", false, "steam", "steamwebhelper", "steamservice", "steamerrorreporter*", "GameOverlayUI*"),
             new LauncherFamily("bsg", "BSG", true, "BsgLauncher"),
-            new LauncherFamily("epic", "Epic Games", true, "EpicGamesLauncher", "EpicWebHelper"),
-            new LauncherFamily("ea", "EA", true, "EADesktop", "EALauncher*", "EALaunchHelper", "EABackgroundService"),
-            new LauncherFamily("ubisoft", "Ubisoft", true, "UbisoftConnect", "upc", "UplayWebCore"),
+            new LauncherFamily("epic", "Epic Games", true, "EpicGamesLauncher", "EpicWebHelper") { Helpers = new[] { "EpicWebHelper" } },
+            new LauncherFamily("ea", "EA", true, "EADesktop", "EALauncher*", "EALaunchHelper", "EABackgroundService") { Helpers = new[] { "EALaunchHelper", "EABackgroundService" } },
+            new LauncherFamily("ubisoft", "Ubisoft", true, "UbisoftConnect", "upc", "UplayWebCore") { Helpers = new[] { "UplayWebCore" } },
             new LauncherFamily("battlenet", "Battle.net", true, "Battle.net"),
             new LauncherFamily("gog", "GOG Galaxy", true, "GalaxyClient*"),
             new LauncherFamily("rockstar", "Rockstar", true, "RockstarGamesLauncher") { Vague = new[] { "Launcher", "LauncherPatcher" }, Home = @"\Rockstar Games\Launcher\" },

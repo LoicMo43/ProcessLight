@@ -21,6 +21,7 @@ namespace ProcessLight
 
         private readonly object gate = new object();
         private readonly string file, launchDirectory;
+        private readonly Dictionary<string, string> refused = new Dictionary<string, string>();
         private Dictionary<string, string> known;
 
         /// <summary>Pourquoi l'emplacement d'un launcher n'a pas pu être retenu, ou null.</summary>
@@ -41,7 +42,7 @@ namespace ProcessLight
             };
         }
 
-        /// <summary>Retient où est ce launcher. L'emplacement déjà retenu reste tant qu'il existe : le launcher ouvre aussi d'autres programmes à lui.</summary>
+        /// <summary>Retient où est ce launcher. L'emplacement déjà retenu reste tant qu'il existe.</summary>
         public void Note(string family, string path)
         {
             if (family == null || path == null) return;
@@ -55,13 +56,27 @@ namespace ProcessLight
                         Disk.Write(file, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(next));
                         known = next;
                     }
-                    LastError = null;
+                    refused.Remove(family);
+                    if (refused.Count == 0) LastError = null;
                 }
                 catch (Exception e)
                 {
                     if (!Disk.Refused(e)) throw;
+                    refused[family] = path;
                     LastError = e.Message; // on réessaiera
                 }
+        }
+
+        /// <summary>Réessaie ce que le disque a refusé : le launcher est peut-être fermé depuis, et rien d'autre ne le ferait.</summary>
+        /// <param name="wanted">Launchers dont une règle a besoin. Les autres sont oubliés, leur refus ne gêne plus personne.</param>
+        public void Retry(ICollection<string> wanted)
+        {
+            lock (gate)
+            {
+                foreach (string family in refused.Keys.Where(f => !wanted.Contains(f)).ToList()) refused.Remove(family);
+                foreach (var note in refused.ToList()) Note(note.Key, note.Value);
+                if (refused.Count == 0) LastError = null;
+            }
         }
 
         /// <summary>Le fichier de ce launcher : celui qu'on a déjà vu, sinon celui que Windows dit installé, sinon celui qu'ouvre une icône du Bureau ou du menu Démarrer.</summary>
@@ -92,19 +107,19 @@ namespace ProcessLight
             return known.TryGetValue(family, out path) && IsLauncher(family, path) ? path : null;
         }
 
-        /// <summary>Ce fichier existe, et porte le nom de ce launcher.</summary>
+        /// <summary>Ce fichier existe, et ouvre ce launcher.</summary>
         private static bool IsLauncher(string family, string path)
         {
             // Une lettre de disque : un dossier du réseau absent ferait attendre longtemps.
             if (path == null || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || path.Length < 4 || path[1] != ':' || path[2] != '\\') return false;
             LauncherFamily found = Catalog.FamilyOf(Path.GetFileName(path), path);
-            return found != null && found.Id == family && File.Exists(path);
+            return found != null && found.Id == family && found.Opens(Path.GetFileName(path)) && File.Exists(path);
         }
 
         private List<string> InstalledFiles(LauncherFamily family)
         {
             var files = new List<string>();
-            string[] names = family.Exes.Concat(family.Vague).Select(n => n.TrimEnd('*') + ".exe").ToArray();
+            string[] names = family.Openers.Select(n => n + ".exe").ToArray();
             foreach (RegistryKey hive in Hives)
                 foreach (string list in Installed)
                     Try(delegate

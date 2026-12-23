@@ -82,9 +82,20 @@ namespace ProcessLight
             catch (Exception) { } // selon ce qui est abîmé, ce lecteur lance à peu près n'importe quelle erreur
             // Null sans erreur : le fichier est vide. ProcessLight n'en écrit jamais, son contenu est donc perdu lui aussi.
             if (found != null) return found;
-            aside = path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".illisible";
+            aside = Aside(path);
             File.Move(path, aside);
             return null;
         }
+
+        /// <summary>Garde une copie d'un fichier dont une partie seulement est lisible, avant qu'il soit réécrit sans le reste.</summary>
+        /// <returns>Où est cette copie.</returns>
+        public static string KeepCopy(string path)
+        {
+            string aside = Aside(path);
+            File.Copy(path, aside);
+            return aside;
+        }
+
+        private static string Aside(string path) { return path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".illisible"; }
     }
 }

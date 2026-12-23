@@ -288,7 +288,7 @@ namespace ProcessLight
             Wire();
             if (store.RecoveredFrom != null)
             {
-                listEmpty.Text = "Le fichier de règles était illisible. Il a été mis de côté ici : " + store.RecoveredFrom;
+                listEmpty.Text = store.Loss;
                 tabRules.IsChecked = true;
             }
             RefreshList();
@@ -876,7 +876,8 @@ namespace ProcessLight
             if (launcher == null) return null;
             // Règle importée d'un autre PC, ou launcher déplacé.
             if (!File.Exists(launcher)) { Say("Launcher introuvable ici : " + launcher + ". Choisis-le avec « Autre… ».", true); return null; }
-            if (!rule.Launches(new ProcInfo { Name = Path.GetFileName(launcher), Path = NtPath.Of(Path.GetDirectoryName(launcher)) + Path.GetFileName(launcher) })) { Say("Ce fichier n'est pas " + rule.LauncherName + ".", true); return null; }
+            if (!rule.Launches(new ProcInfo { Name = Path.GetFileName(launcher), Path = NtPath.Of(Path.GetDirectoryName(launcher)) + Path.GetFileName(launcher) })
+                || (string.IsNullOrEmpty(rule.LauncherPath) && !Catalog.Family(rule.Launcher).Opens(Path.GetFileName(launcher)))) { Say("Ce fichier n'est pas " + rule.LauncherName + ".", true); return null; }
             if (found == null) engine.Files.Note(rule.Launcher, launcher);
             return launcher;
         }
