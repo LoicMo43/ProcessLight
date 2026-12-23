@@ -2,7 +2,7 @@
 
 Choisis les cœurs du processeur programme par programme, comme avec Process Lasso, sans message au démarrage et sans toucher aux jeux protégés.
 
-Télécharge `ProcessLight.exe` dans la [dernière version publiée](https://github.com/LoicMo43/ProcessLight/releases/latest) et ouvre-le : rien à installer, pas de droits administrateur. Internet ne sert qu'aux mises à jour.
+Télécharge `ProcessLight.exe` dans la [dernière version publiée](https://github.com/LoicMo43/ProcessLight/releases/latest) et ouvre-le : rien à installer, pas de droits administrateur. Internet ne sert qu'aux mises à jour. Tu peux [vérifier d'où vient le programme](#vérifier-le-programme-téléchargé).
 
 ## Utilisation
 
@@ -82,6 +82,18 @@ Quand une nouvelle version est publiée, **Mise à jour disponible** apparaît e
 - Il refuse un fichier dont l'empreinte n'est pas celle annoncée par GitHub, ou qui n'est pas la version annoncée. L'ancienne version reste alors en place.
 - Si Windows refuse d'ouvrir la nouvelle version, l'ancienne reprend sa place toute seule.
 - Le dossier de ProcessLight doit être modifiable sans droits administrateur : le Bureau convient, pas `Program Files`.
+
+## Vérifier le programme téléchargé
+
+Chaque version publiée après la 1.4.0 est compilée par GitHub, à partir du code visible ici, et accompagnée d'une **preuve d'origine**. Avec [GitHub CLI](https://cli.github.com), depuis le dossier du téléchargement :
+
+```powershell
+gh attestation verify ProcessLight.exe --repo LoicMo43/ProcessLight
+```
+
+- La commande échoue si le fichier a été modifié ou s'il vient d'ailleurs.
+- La preuve dit d'où vient le programme. Elle ne garantit pas qu'il est sans défaut.
+- Ce n'est pas une signature Windows : au premier lancement, Windows peut afficher « Éditeur inconnu ».
 
 ## Ce que ProcessLight fait et ne fait pas
 
@@ -242,4 +254,8 @@ Pour voir tous les écrans sans ouvrir ProcessLight :
 powershell -ExecutionPolicy Bypass -File .\publier.ps1 -Version 1.4.0 -Notes "- Ce qui change"
 ```
 
-Le script change le numéro de version, lance les tests, envoie le code, publie le programme, puis vérifie ce que GitHub propose. Le dépôt est écrit dans `src\Updater.cs` et doit être public.
+Le script change le numéro de version, lance les tests et envoie le code. GitHub compile et teste à son tour (`.github\workflows\compiler.yml`), puis crée la preuve d'origine. Le script contrôle cette preuve, publie le programme compilé par GitHub, puis vérifie ce que GitHub propose. Le dépôt est écrit dans `src\Updater.cs` et doit être public.
+
+## Licence
+
+[MIT](LICENSE) : chacun peut utiliser, modifier et redistribuer ProcessLight, même dans un produit payant, à condition de garder le texte de la licence. Il est fourni sans garantie.

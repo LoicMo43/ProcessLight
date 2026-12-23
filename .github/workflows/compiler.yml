@@ -1,0 +1,44 @@
+# Compile et teste ProcessLight sur une machine de GitHub, à partir du code publié ici. Rien n'est publié d'ici.
+# Lancé par publier.ps1, il ajoute la preuve d'origine : elle lie le programme à ce dépôt et à la version exacte du code.
+name: Compiler
+
+on:
+  push:
+    branches: ['**'] # pas les étiquettes : publier.ps1 en crée une sur un code déjà compilé
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compiler et tester
+        shell: powershell # Windows PowerShell 5.1, comme sur un PC
+        run: .\build.ps1 -Test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ProcessLight
+          path: dist/ProcessLight.exe
+          if-no-files-found: error
+
+  # À part : le code compilé et testé au-dessus n'a jamais accès à ces droits.
+  preuve:
+    if: github.event_name == 'workflow_dispatch'
+    needs: compiler
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ProcessLight
+      - uses: actions/attest@v4
+        with:
+          subject-path: ProcessLight.exe
