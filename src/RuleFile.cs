@@ -181,7 +181,8 @@ namespace ProcessLight
         /// <summary>Un chemin réseau ferait contacter un autre ordinateur.</summary>
         private static bool Local(string path) { return path.IndexOfAny(Path.GetInvalidPathChars()) < 0 && path.Length > 3 && char.IsLetter(path[0]) && path[1] == ':' && path[2] == '\\'; }
 
-        private static string Summary(Rule rule, RuleStore store, Topology topology)
+        /// <summary>Une règle en une ligne : ses cœurs, son verrou et ce qui lance le programme.</summary>
+        internal static string Summary(Rule rule, RuleStore store, Topology topology)
         {
             string cores = Topology.List(rule.MaskValue);
             if (store.Outdated(rule)) cores = "Threads " + cores + " sur " + rule.Threads;

@@ -630,7 +630,7 @@ namespace ProcessLight.Tests
             RuleFile.Export(games, new[] { new Rule { Exe = "autre.exe", Title = "Jeu Epic", MaskValue = 1 }, new Rule { Exe = "wallpaper64.exe", Title = "Wallpaper Engine", MaskValue = 1 } }, t);
             ui.ShowImport(games);
             Equal("Jeu Epic refusée, Wallpaper Engine proposée", string.Join(", ", Part<ItemsControl>(ui, "ImportList").Items.Cast<ImportItem>().Select(i => i.Title + (i.Rule == null ? " refusée" : " proposée"))));
-            ui.Select("autre.exe"); Press(Part<Button>(ui, "Save"));
+            ui.Select("autre.exe"); SaveRule(ui);
             Equal(true, s.Get("autre.exe").Protected); Equal("epic", s.Get("autre.exe").Launcher);
             s.Delete("autre.exe"); ui.Update(programs);
 
@@ -639,7 +639,7 @@ namespace ProcessLight.Tests
             ui.Update(programs);
             ui.Select("Launcher.exe");
             Equal(@"Launcher.exe  ·  D:\Outils", Part<TextBlock>(ui, "DExe").Text); // plusieurs programmes ont ce nom : on dit lequel
-            Press(Part<Button>(ui, "Save"));
+            SaveRule(ui);
             Equal(@"D:\Outils\Launcher.exe", s.Get("Launcher.exe").File);
             string file = Path.Combine(work, "launcher-export.json");
             RuleFile.Export(file, s.All().Concat(new[] { new Rule { Exe = "EpicGamesLauncher.exe", Title = "Epic", MaskValue = 3 }, new Rule { Exe = "autre.exe", Title = "Piégée", MaskValue = 3, File = @"\\serveur\autre.exe" } }), t);
@@ -1958,7 +1958,7 @@ namespace ProcessLight.Tests
             Action<string> preset = name => Press(Part<WrapPanel>(ui, "Presets").Children.OfType<Button>().Single(b => (string)b.Content == name));
             CheckBox option = Part<CheckBox>(ui, "CoreLock");
             Button save = Part<Button>(ui, "Save");
-            Action record = delegate { Press(save); ui.Update(programs); }; // enregistrer relit les vrais programmes de ce PC
+            Action record = delegate { SaveRule(ui); ui.Update(programs); }; // enregistrer relit les vrais programmes de ce PC
             ui.Update(programs);
             ui.Select("Discord.exe"); preset("Sans cœur 0"); Equal(false, shown());
             ui.Select("cs2.exe"); Equal(false, shown()); // tous les cœurs : rien à verrouiller
@@ -1979,6 +1979,142 @@ namespace ProcessLight.Tests
             preset("Sans SMT"); Equal(true, option.IsChecked); record(); Equal(true, s.Get("cs2.exe").Locks);
             Press(Part<Button>(ui, "Delete")); ui.Update(programs); ui.Select("cs2.exe"); preset("Sans cœur 0"); Equal(false, option.IsChecked);
             ui.Window.Close();
+        }
+
+        // ---- Confirmation d'une règle ----
+
+        /// <summary>ARC Raiders par Steam et Discord, sur un 9800X3D : la fenêtre, ses règles, et ce que montre le message.</summary>
+        private sealed class AskBench
+        {
+            public readonly Topology T = X3D();
+            public readonly RuleStore Store;
+            public readonly MainWindow Ui;
+            public readonly List<ProgramEntry> Programs = new List<ProgramEntry> { new ProgramEntry { Exe = "PioneerGame.exe", Title = "ARC Raiders", Kind = Kind.Protected, AppId = 1808500, Family = "steam", Count = 1, HasWindow = true },
+                new ProgramEntry { Exe = "Discord.exe", Title = "Discord", Count = 1, HasWindow = true } };
+
+            public AskBench(string id)
+            {
+                Store = TestProgram.Store(id, T);
+                Ui = TestProgram.Ui(Watching(Store, new Engine(Store, T), new SteamLink(Store, Store.DataDirectory, FakeSteam("steam-" + id, Config), () => true, x => true), T), Short(id, new FakePower()));
+                Ui.Update(Programs);
+            }
+
+            public bool Asking { get { return Part<FrameworkElement>(Ui, "AskPane").Visibility == Visibility.Visible; } }
+            public string Message { get { return string.Join(" | ", new[] { "AskTitle", "AskExe", "AskBefore", "AskAfter", "AskNote" }.Select(n => Part<TextBlock>(Ui, n).Text.Replace('\u00A0', ' ')).Concat(new[] { (string)Part<Button>(Ui, "AskConfirm").Content })); } }
+            public void Click(string button) { Press(Part<Button>(Ui, button)); }
+            public void Preset(string name) { Press(Part<WrapPanel>(Ui, "Presets").Children.OfType<Button>().Single(b => (string)b.Content == name)); }
+        }
+
+        private static void Test_nouvelle_regle_seulement_apres_confirmation()
+        {
+            var b = new AskBench("confirmer-ajout");
+            b.Ui.Select("PioneerGame.exe");
+            b.Preset("Sans SMT"); Equal(false, b.Asking); // choisir des cœurs n'enregistre rien : pas de message
+            b.Click("Save");
+            Equal(true, b.Asking); Equal(0, b.Store.All().Count);
+            Equal("Ajouter une règle pour « ARC Raiders » ? | PioneerGame.exe | Aucune règle | Sans SMT (0, 2, 4, 6, 8, 10, 12 et 14), jeu lancé par Steam | Le réglage s'appliquera au prochain lancement du jeu. | Ajouter la règle", b.Message);
+            b.Ui.Update(b.Programs); Equal(true, b.Asking); // la page se relit sans cesse : le message reste
+
+            // Annuler : aucune règle, aucun fichier, et le choix reste à l'écran.
+            b.Click("AskCancel");
+            Equal(false, b.Asking); Equal(0, b.Store.All().Count); Equal("", Launching(b.Store));
+            Equal("8 threads sur 16", Part<TextBlock>(b.Ui, "CoresCount").Text); Equal(true, Part<Button>(b.Ui, "Save").IsEnabled); Equal("Aucune règle enregistrée", Part<TextBlock>(b.Ui, "Status").Text);
+            b.Click("AskConfirm"); Equal(0, b.Store.All().Count); // un clic en retard ne confirme rien
+
+            b.Click("Save"); b.Click("AskConfirm");
+            Equal(false, b.Asking); Rule rule = b.Store.All().Single();
+            Equal("PioneerGame.exe", rule.Exe); Equal(b.T.WithoutSmt, rule.MaskValue); Equal(true, rule.Protected); Equal(1808500, rule.AppId);
+
+            // Une appli : réglée tout de suite, le message le dit.
+            b.Ui.Update(b.Programs); b.Ui.Select("Discord.exe"); b.Click("Save");
+            Equal("Ajouter une règle pour « Discord » ? | Discord.exe | Aucune règle | Tous les cœurs, appli | Le réglage s'appliquera tout de suite. | Ajouter la règle", b.Message);
+            b.Click("AskCancel"); Equal(1, b.Store.All().Count);
+            b.Ui.Window.Close();
+        }
+
+        private static void Test_changement_de_coeurs_seulement_apres_confirmation()
+        {
+            var b = new AskBench("confirmer-changement");
+            b.Store.Save(new Rule { Exe = "PioneerGame.exe", Title = "ARC Raiders", Protected = true, MaskValue = b.T.WithoutSmt, AppId = 1808500 });
+            b.Ui.Update(b.Programs); b.Ui.Select("PioneerGame.exe");
+            Func<ulong> mask = () => b.Store.Get("PioneerGame.exe").MaskValue;
+            const string without = "Sans SMT (0, 2, 4, 6, 8, 10, 12 et 14), jeu lancé par Steam", all = "Tous les cœurs, jeu lancé par Steam", later = " | Le réglage s'appliquera au prochain lancement du jeu. | Changer la règle";
+            const string title = "Changer la règle de « ARC Raiders » ? | PioneerGame.exe | ";
+
+            b.Preset("Tous"); b.Click("Save");
+            Equal(title + without + " | " + all + later, b.Message);
+            b.Click("AskCancel"); Equal(b.T.WithoutSmt, mask()); Equal("Modifications non enregistrées", Part<TextBlock>(b.Ui, "Status").Text);
+            b.Click("Save"); b.Click("AskConfirm"); Equal(b.T.All, mask()); Equal(false, b.Asking);
+
+            // Et dans l'autre sens.
+            b.Ui.Update(b.Programs); b.Preset("Sans SMT"); b.Click("Save");
+            Equal(title + all + " | " + without + later, b.Message);
+            Equal(b.T.All, mask()); b.Click("AskConfirm"); Equal(b.T.WithoutSmt, mask());
+
+            // Le verrou et le launcher changent aussi la règle : le message les montre.
+            b.Ui.Update(b.Programs); Part<CheckBox>(b.Ui, "CoreLock").IsChecked = true; b.Click("Save");
+            True(b.Message.Contains("| Sans SMT (0, 2, 4, 6, 8, 10, 12 et 14), avec verrou, jeu lancé par Steam |"), b.Message); b.Click("AskCancel");
+            Part<CheckBox>(b.Ui, "CoreLock").IsChecked = false; Part<RadioButton>(b.Ui, "ViaLauncher").IsChecked = true;
+            Press(Part<WrapPanel>(b.Ui, "LauncherChoices").Children.OfType<Button>().First()); b.Click("Save");
+            True(b.Message.Contains("| Sans SMT (0, 2, 4, 6, 8, 10, 12 et 14), jeu lancé par " + Catalog.Families.First(f => f.Adjustable).Name + " |"), b.Message); b.Click("AskCancel");
+            Equal(true, b.Store.Get("PioneerGame.exe").UsesSteam); Equal(false, b.Store.Get("PioneerGame.exe").Locks);
+
+            // Aucun launcher choisi : le jeu serait enregistré comme un jeu Steam, autant le dire.
+            b.Ui.Select("PioneerGame.exe"); Part<RadioButton>(b.Ui, "ViaLauncher").IsChecked = true; b.Preset("Tous"); b.Click("Save");
+            True(b.Message.Contains("Tu n'as pas choisi son launcher"), b.Message);
+            b.Ui.Window.Close();
+        }
+
+        /// <summary>Ce qui est confirmé est toujours ce qui est écrit dans le message.</summary>
+        private static void Test_message_de_confirmation_ferme_des_que_l_ecran_change()
+        {
+            var b = new AskBench("confirmer-ferme");
+            Action ask = delegate { b.Ui.Update(b.Programs); b.Ui.Select("PioneerGame.exe"); b.Preset("Sans SMT"); b.Click("Save"); Equal(true, b.Asking); };
+            Action<string> closed = delegate(string why) { True(!b.Asking, "message fermé : " + why); b.Click("AskConfirm"); Equal(0, b.Store.All().Count); };
+            ask(); b.Ui.Select("Discord.exe"); closed("autre programme");
+            ask(); b.Preset("Tous"); closed("autres cœurs");
+            ask(); Part<RadioButton>(b.Ui, "ModeNormal").IsChecked = true; closed("appli");
+            ask(); b.Ui.OpenShortThreads(); closed("autre page"); Part<RadioButton>(b.Ui, "NavCores").IsChecked = true;
+            ask(); b.Ui.OpenReset(); closed("tout remettre"); Part<RadioButton>(b.Ui, "NavCores").IsChecked = true;
+            string file = Path.Combine(work, "confirmer-import.json");
+            RuleFile.Export(file, new[] { new Rule { Exe = "Discord.exe", Title = "Discord", MaskValue = 1 } }, b.T);
+            ask(); b.Ui.ShowImport(file); closed("import");
+            // Reconnu comme un jeu pendant que le message proposait une règle d'appli.
+            ask(); b.Click("AskCancel"); Part<RadioButton>(b.Ui, "ModeNormal").IsChecked = true; b.Click("Save"); Equal(true, b.Asking);
+            b.Programs[0].Game = true; b.Ui.Update(b.Programs); closed("jeu reconnu");
+            b.Ui.Window.Close();
+        }
+
+        /// <summary>Le geste distrait : double-clic sur « Enregistrer », Entrée ou Échap. Mesuré dans la plus petite fenêtre, puis dans une grande.</summary>
+        private static void Test_geste_distrait_ne_confirme_pas()
+        {
+            var b = new AskBench("confirmer-geste");
+            Window window = b.Ui.Window;
+            window.WindowStartupLocation = WindowStartupLocation.Manual; window.Left = -4000; window.ShowInTaskbar = false; window.ShowActivated = false;
+            window.Width = window.MinWidth; window.Height = window.MinHeight; window.Show();
+            b.Programs[0].Title = "Un jeu dont le nom est si long qu'il prend plusieurs lignes dans le message de confirmation"; // le message le plus haut possible
+            b.Ui.Update(b.Programs); b.Ui.Select("PioneerGame.exe"); b.Preset("Sans SMT ni cœur 0"); Part<CheckBox>(b.Ui, "CoreLock").IsChecked = true;
+            Part<RadioButton>(b.Ui, "ViaLauncher").IsChecked = true;
+            var root = (FrameworkElement)window.Content;
+            Func<string, Rect> place = delegate(string name) { var e = Part<FrameworkElement>(b.Ui, name); return e.TransformToAncestor(root).TransformBounds(new Rect(e.RenderSize)); };
+            foreach (Size size in new[] { new Size(window.MinWidth, window.MinHeight), new Size(1060, 720), new Size(1900, 1000) })
+            {
+                window.Width = size.Width; window.Height = size.Height; Settle(b.Ui);
+                Rect save = place("Save");
+                b.Click("Save"); Settle(b.Ui);
+                Rect card = place("AskCard"), confirm = place("AskConfirm");
+                True(new Rect(root.RenderSize).Contains(card), "message entier dans la fenêtre " + size + " : " + card);
+                True(!card.IntersectsWith(save), "message loin d'« Enregistrer » dans la fenêtre " + size + " : " + card + " et " + save);
+                Func<Rect, DependencyObject> under = r => root.InputHitTest(new Point(r.X + r.Width / 2, r.Y + r.Height / 2)) as DependencyObject;
+                True(under(save) != null && Part<FrameworkElement>(b.Ui, "AskPane").IsAncestorOf(under(save)), "le voile prend le second clic");
+                True(Part<Button>(b.Ui, "AskConfirm").IsAncestorOf(under(confirm)), "le bouton de confirmation se clique");
+                b.Click("AskCancel");
+            }
+            b.Click("Save");
+            Equal<object>(Part<Button>(b.Ui, "AskCancel"), System.Windows.Input.FocusManager.GetFocusedElement(window)); // Entrée et Espace annulent
+            Equal(true, Part<Button>(b.Ui, "AskCancel").IsCancel); Equal(false, Part<Button>(b.Ui, "AskConfirm").IsDefault); // Échap aussi
+            b.Click("AskCancel"); Equal(0, b.Store.All().Count);
+            window.Close();
         }
 
         // ---- Verrou des cœurs par le launcher ----
@@ -4555,6 +4691,13 @@ namespace ProcessLight.Tests
 
         private static T Part<T>(MainWindow ui, string name) where T : class { return (T)ui.Window.FindName(name); }
         private static void Press(Button button) { button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); }
+        /// <summary>« Enregistrer », puis oui au message de confirmation.</summary>
+        private static void SaveRule(MainWindow ui)
+        {
+            Press(Part<Button>(ui, "Save"));
+            Equal(Visibility.Visible, Part<FrameworkElement>(ui, "AskPane").Visibility);
+            Press(Part<Button>(ui, "AskConfirm"));
+        }
         private static void Settle(MainWindow ui) { ui.Window.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); }
 
         private static void Test_changer_de_page_garde_le_programme_et_les_choix_en_cours()
@@ -5118,6 +5261,14 @@ namespace ProcessLight.Tests
             ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight;
             Capture(ui, folder, "8-import-petite-fenetre");
             ui.Select("cs2.exe"); ui.Update(programs); Capture(ui, folder, "6-petite-fenetre");
+            // Confirmer une règle modifiée, puis une nouvelle.
+            Action<string> preset = name => Press(Part<WrapPanel>(ui, "Presets").Children.OfType<Button>().Single(b => (string)b.Content == name));
+            preset("Tous"); Press(Part<Button>(ui, "Save")); Capture(ui, folder, "18-confirmer-changement-petite-fenetre"); Press(Part<Button>(ui, "AskCancel"));
+            ui.Window.Width = 1060; ui.Window.Height = 720;
+            preset("Sans SMT"); Press(Part<Button>(ui, "Save")); Capture(ui, folder, "18-confirmer-changement"); Press(Part<Button>(ui, "AskCancel"));
+            Part<RadioButton>(ui, "TabOpen").IsChecked = true; Rule discord = store.Get("Discord.exe"); store.Delete("Discord.exe"); ui.Select("Discord.exe");
+            preset("Sans cœur 0"); Press(Part<Button>(ui, "Save")); Capture(ui, folder, "18-confirmer-ajout"); Press(Part<Button>(ui, "AskCancel")); store.Save(discord);
+            ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; ui.Select("cs2.exe");
             Part<RadioButton>(ui, "TabOpen").IsChecked = true; Capture(ui, folder, "6-petite-fenetre-ouverts");
             ui.OpenShortThreads(); Capture(ui, folder, "9-threads-courts-petite-fenetre");
             ui.Window.Width = 1060; ui.Window.Height = 720;

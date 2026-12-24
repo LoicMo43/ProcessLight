@@ -93,6 +93,8 @@ namespace ProcessLight
         private bool filling;
         private bool syncing;
         private string statusOverride;
+        /// <summary>La règle que montre le message de confirmation ; null sans message.</summary>
+        private Rule asking;
         /// <summary>Un launcher met quelques secondes à se montrer : d'ici là, un second clic l'ouvrirait deux fois.</summary>
         private DateTime openAgain;
         /// <summary>Contenu du fichier affiché à droite, en attente d'une décision.</summary>
@@ -123,6 +125,9 @@ namespace ProcessLight
         private readonly FrameworkElement coresAlert, rulesAlert;
         private readonly FrameworkElement emptyPane, detailPane, blockedCard, proofCard, coresCard, launchCard, steamPane, manualPane, launcherPane, lockPane, modeBox, actionBar;
         private readonly Button save, delete, openSteam, makeShortcut, openLauncher, useLauncher, copyLine, restartSteam;
+        private readonly FrameworkElement askPane;
+        private readonly TextBlock askTitle, askExe, askBefore, askAfter, askNote;
+        private readonly Button askCancel, askConfirm;
         private readonly FrameworkElement transferPane, importPane;
         private readonly TextBlock transferNote, importSource, importStatus;
         private readonly ItemsControl importList;
@@ -241,6 +246,14 @@ namespace ProcessLight
             status = Find<TextBlock>("Status");
             save = Find<Button>("Save");
             delete = Find<Button>("Delete");
+            askPane = Find<FrameworkElement>("AskPane");
+            askTitle = Find<TextBlock>("AskTitle");
+            askExe = Find<TextBlock>("AskExe");
+            askBefore = Find<TextBlock>("AskBefore");
+            askAfter = Find<TextBlock>("AskAfter");
+            askNote = Find<TextBlock>("AskNote");
+            askCancel = Find<Button>("AskCancel");
+            askConfirm = Find<Button>("AskConfirm");
             transferPane = Find<FrameworkElement>("TransferPane");
             transferNote = Find<TextBlock>("TransferNote");
             importRules = Find<Button>("ImportRules");
@@ -422,6 +435,7 @@ namespace ProcessLight
                 RadioButton nav = page.Key;
                 nav.Checked += delegate { foreach (var p in pages) p.Value.Visibility = Show(p.Key == nav); };
             }
+            navCores.Unchecked += delegate { CloseAsk(); }; // l'icône près de l'horloge peut ouvrir une autre page
             navShort.Checked += delegate { SayShort(null, false); };
             navProcesses.Checked += delegate { processes.Update(entries); Action measure = MeasureNow; if (measure != null) measure(); };
             navUpdate.Checked += delegate { if (!installingUpdate) SayUpdate("", false); };
@@ -456,12 +470,14 @@ namespace ProcessLight
             viaLauncher.Checked += via;
             OnToggled(coreLock, delegate { pendingLock = coreLock.IsChecked == true; statusOverride = null; RefreshDetail(); });
 
-            save.Click += delegate { Guard(SaveRule); };
+            save.Click += delegate { Guard(AskSave); };
+            askCancel.Click += delegate { CloseAsk(); };
+            askConfirm.Click += delegate { Guard(ConfirmSave); };
             delete.Click += delegate { Guard(DeleteRule); };
             copyLine.Click += delegate { Guard(delegate { Clipboard.SetText(steamLine.Text); Say("Ligne copiée. Colle-la dans les options de lancement du jeu."); }); };
             openSteam.Click += delegate { Guard(delegate { Process.Start("steam://gameproperties/" + current.AppId); }); };
             restartSteam.Click += delegate { RestartSteam(Say, RefreshDetail); };
-            useLauncher.Click += delegate { Guard(SaveRule); };
+            useLauncher.Click += delegate { Guard(delegate { SaveRule(Wanted()); }); }; // la même règle, remise en tête pour son launcher
             makeShortcut.Click += delegate { Guard(MakeShortcut); };
             openLauncher.Click += delegate { Guard(delegate { OpenLauncher(store.Get(selected), true); }); };
 
@@ -679,6 +695,8 @@ namespace ProcessLight
                 filling = false;
             }
             bool blocked = current.Kind == Kind.Launcher;
+            // Un autre programme, ou d'autres choix : le message ne dit plus ce qui est à l'écran.
+            if (asking != null && (blocked || !Same(asking.Exe, selected) || Dirty(asking))) CloseAsk();
             bool saved = rule != null && rule.Protected && pendingProtected;
 
             ShowPane(detailPane);
@@ -862,10 +880,11 @@ namespace ProcessLight
 
         // ---- Actions ----
 
-        private void SaveRule()
+        /// <summary>La règle que donnent les choix à l'écran.</summary>
+        private Rule Wanted()
         {
             Rule old = store.Get(selected);
-            store.Save(new Rule
+            return new Rule
             {
                 Exe = current.Exe,
                 Title = current.Title,
@@ -876,9 +895,48 @@ namespace ProcessLight
                 Launcher = ByLauncher ? pendingFamily : null,
                 LauncherPath = ByLauncher ? pendingLauncher : null,
                 File = current.File ?? (old == null ? null : old.File)
-            });
+            };
+        }
+
+        /// <summary>Montre ce qui va changer. Rien n'est enregistré avant ConfirmSave : un clic distrait ne doit pas régler un jeu.</summary>
+        private void AskSave()
+        {
+            Rule old = store.Get(selected), rule = Wanted();
+            string before = old == null ? "Aucune règle" : RuleFile.Summary(old, store, topology), after = RuleFile.Summary(rule, store, topology);
+            askTitle.Text = (old == null ? "Ajouter une règle pour " : "Changer la règle de ") + Proof.Quote(current.Title) + " ?";
+            askExe.Text = current.Exe;
+            askBefore.Text = before;
+            askAfter.Text = before != after ? after : "Mêmes cœurs, autre launcher : " + (rule.LauncherPath ?? rule.LauncherName);
+            askNote.Text = !rule.Protected ? "Le réglage s'appliquera tout de suite."
+                : "Le réglage s'appliquera au prochain lancement du jeu." + (ByLauncher && rule.UsesSteam ? " Tu n'as pas choisi son launcher : ProcessLight le traitera comme un jeu lancé par Steam." : "");
+            askConfirm.Content = old == null ? "Ajouter la règle" : "Changer la règle";
+            AutomationProperties.SetHelpText(askCancel, askTitle.Text);
+            asking = rule;
+            askPane.Visibility = Visibility.Visible;
+            askCancel.Focus(); // Entrée ou Espace par réflexe : rien ne change
+        }
+
+        private void ConfirmSave()
+        {
+            if (asking == null) return;
+            CloseAsk();
+            SaveRule(Wanted()); // les mêmes choix, sinon RefreshDetail aurait fermé le message ; son numéro Steam a pu être trouvé entre-temps
+        }
+
+        private void CloseAsk()
+        {
+            if (asking == null) return;
+            asking = null;
+            askPane.Visibility = Visibility.Collapsed;
+            save.Focus();
+        }
+
+        private void SaveRule(Rule rule)
+        {
+            Rule old = store.Get(rule.Exe);
+            store.Save(rule);
             link.Sync();
-            bool leavingGame = old != null && old.Protected && !pendingProtected;
+            bool leavingGame = old != null && old.Protected && !rule.Protected;
             statusOverride = null;
             Update(engine.Tick());
             if (leavingGame && link.HasWork) Say("Enregistré. ProcessLight nettoiera Steam dès qu'il sera fermé.");
@@ -1404,6 +1462,7 @@ namespace ProcessLight
         /// <summary>Partie droite de la page « Cœurs ».</summary>
         private void ShowPane(FrameworkElement pane)
         {
+            if (pane != detailPane) CloseAsk();
             foreach (FrameworkElement p in new[] { emptyPane, detailPane, importPane }) p.Visibility = Show(p == pane);
         }
 

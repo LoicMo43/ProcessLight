@@ -1037,5 +1037,35 @@
       </Border>
     </Grid>
     </Grid>
+
+    <!-- Confirmation d'une règle. Le voile couvre toute la fenêtre et les boutons sont loin d'« Enregistrer » : un double-clic ne confirme rien. -->
+    <Grid x:Name="AskPane" Grid.ColumnSpan="2" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
+      <Border Background="{DynamicResource Back}" Opacity="0.8"/>
+      <Border x:Name="AskCard" Style="{StaticResource CardBox}" Width="500" Margin="0" Padding="24,22" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel>
+          <TextBlock x:Name="AskTitle" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="AskExe" Style="{StaticResource Note}" Margin="0,2,0,18"/>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock Text="Avant" Foreground="{DynamicResource Muted}" Margin="0,0,20,8"/>
+            <TextBlock x:Name="AskBefore" Grid.Column="1" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <TextBlock Grid.Row="1" Text="Après" Foreground="{DynamicResource Muted}" Margin="0,0,20,0"/>
+            <TextBlock x:Name="AskAfter" Grid.Row="1" Grid.Column="1" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          </Grid>
+          <TextBlock x:Name="AskNote" Style="{StaticResource Note}" Margin="0,16,0,0"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+            <Button x:Name="AskCancel" Content="Annuler" IsCancel="True" Margin="0,0,8,0"/>
+            <Button x:Name="AskConfirm" Style="{StaticResource Primary}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
   </Grid>
 </Window>

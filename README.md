@@ -16,7 +16,7 @@ La barre de gauche sépare ce qui vaut pour un programme de ce qui vaut pour tou
 Un point rouge apparaît là où quelque chose ne marche pas. Tu peux passer d'une page à l'autre sans perdre le programme choisi ni un choix pas encore enregistré.
 
 1. Ouvre ProcessLight et lance ton jeu. Il apparaît en haut de la liste.
-2. Choisis ses cœurs, puis **Enregistrer**.
+2. Choisis ses cœurs, puis **Enregistrer**. Un message montre la règle avant et après : rien ne change tant que tu ne confirmes pas. Il s'affiche pour une nouvelle règle comme pour une règle modifiée.
 3. Pour un jeu Steam, ProcessLight règle Steam tout seul. La première fois, Steam doit être fermé : clique sur **Redémarrer Steam maintenant**, ou ferme-le quand tu veux et ProcessLight le fera à ce moment-là.
 4. Lance le jeu comme d'habitude, puis regarde « Constaté » dans ProcessLight : « Identique au lancement », en vert, veut dire que le jeu a été lancé avec les cœurs demandés.
 
