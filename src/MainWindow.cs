@@ -739,7 +739,7 @@ namespace ProcessLight
             openLauncher.IsEnabled = !open && DateTime.UtcNow >= openAgain;
             if (locks) openLauncher.Content = Proof.OpenLocked(rule);
             makeShortcut.Visibility = Show(!locks && state != null && state.State == LauncherState.Denied);
-            lockNote.Text = "Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse. Il se pose sur " + name + ", et vaut donc pour tous les jeux lancés depuis " + name + " et pour tout ce qu'il ouvre, navigateur compris, jusqu'à la fermeture de chacun. Essayé seulement avec de faux launchers, et jamais avec FACEIT, EasyAntiCheat ni BattlEye.";
+            lockNote.Text = "Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse. Il se pose sur " + name + ", et vaut donc pour tous les jeux lancés depuis " + name + " et pour tout ce qu'il ouvre, navigateur compris, jusqu'à la fermeture de chacun. Vu sur le vrai launcher BSG, sans lancer de jeu ; les autres, seulement avec de faux programmes. Jamais essayé avec FACEIT, EasyAntiCheat ni BattlEye.";
 
             // Ici, seulement la marche à suivre : le résultat est dans « Constaté ».
             if (refused) launcherText.Text = family.Id == "riot"

@@ -74,12 +74,15 @@ Ce qui a été essayé :
 
 - **Counter-Strike 2, avec Steam**, en local, sur un portable à 12 threads, avec « Sans cœur 0 » : pendant une minute, chargement compris, aucun thread du jeu n'a eu droit au cœur 0.
 - **Counter-Strike 2, ouvert par un faux launcher verrouillé**, en local et sans VAC (`-insecure`), sur le même portable : le jeu est resté dans le groupe pendant les 18 secondes mesurées, puis après la fermeture du launcher. Le deuxième thread du cœur 0 était occupé à 10 %, contre 63 % dans la même partie sans verrou. Le reste vient des autres programmes.
-- **Les autres launchers, seulement avec de faux programmes**, sur le même portable, avec « Sans cœur 0 », « Sans SMT » et « Sans SMT ni cœur 0 » :
+- **BSG, le vrai launcher**, sur un 9800X3D, avec « Sans SMT » : il s'est ouvert avec le verrou, sans droits administrateur. Aucun jeu n'a encore été lancé depuis lui avec le verrou.
+- **Tous les launchers de la liste, avec de faux programmes**, sur le portable, avec « Sans cœur 0 », « Sans SMT » et « Sans SMT ni cœur 0 » :
   - BSG, Epic, EA, Ubisoft, Battle.net, GOG, Rockstar et « Autre… », tous ouverts en même temps : aucun faux jeu n'a pu reprendre un cœur décoché.
   - Le cas d'Escape from Tarkov : le launcher ouvre un anticheat, qui ouvre le jeu, puis les deux premiers se ferment. Le jeu reste verrouillé.
-- **Aucun vrai launcher BSG, Epic, EA, Ubisoft, Battle.net, GOG ou Rockstar n'a été ouvert avec le verrou.** L'un d'eux peut mal le supporter, par exemple pour se mettre à jour.
-- **Pas essayé :** FACEIT, EasyAntiCheat, BattlEye et le 9800X3D. Un anticheat peut voir que le jeu est dans un groupe Windows. Dans le doute, laisse l'option éteinte.
-- **Aucun gain de FPS démontré.** Avec la même méthode posée à la main sur Counter-Strike 2, l'écart entre 6 parties verrouillées et 6 parties sur tous les cœurs restait dans la marge d'erreur.
+- **Aucun vrai launcher Epic, EA, Ubisoft, Battle.net, GOG ou Rockstar n'a été ouvert avec le verrou.** L'un d'eux peut mal le supporter, par exemple pour se mettre à jour.
+- **Pas essayé :** FACEIT, EasyAntiCheat et BattlEye, ni aucun jeu verrouillé sur le 9800X3D. Un anticheat peut voir que le jeu est dans un groupe Windows. Dans le doute, laisse l'option éteinte.
+- **Gain de FPS : des résultats contraires, donc rien de promis.** Tout vient de Counter-Strike 2 sur le portable, avec « Sans cœur 0 » :
+  - Sur une map de benchmark du Workshop, 3 passages verrouillés et 3 sur tous les cœurs, alternés : 194,9 contre 179,0 FPS de moyenne, soit +8,8 % (entre +6,1 et +11,6 %). Pas de différence démontrée sur le pire 1 %.
+  - En parties locales, 6 verrouillées et 6 sur tous les cœurs : l'écart restait dans la marge d'erreur.
 
 ## Threads courts, pour tout le PC
 
@@ -236,6 +239,7 @@ Les fichiers de la règle partent avec elle : la trace du dernier lancement, son
 
 - **Un jeu Steam garde son fichier de lancement jusqu'à la fermeture de Steam.** Steam l'appelle encore : l'effacer plus tôt empêcherait le jeu de démarrer. D'ici là, le jeu démarre avec tous ses cœurs.
 - Si tu as collé la ligne de ProcessLight à la main d'une façon qu'il ne reconnaît pas, ou dans un jeu ajouté à Steam à la main, il te demande de l'effacer, puis fait le reste.
+- Si une ancienne ligne de ProcessLight revient dans Steam, par exemple avec une copie de `sauvegarde-steam` remise à la main, ProcessLight remet le fichier qu'elle appelle pour que le jeu démarre avec tous ses cœurs, puis retire la ligne dès que Steam est fermé. Il doit être ouvert pour le faire.
 - `sauvegarde-steam` reste : ce sont les copies de tes fichiers Steam entiers, avec les options de tous tes jeux, pas seulement celui de la règle.
 
 ## Si tu utilisais Winlight

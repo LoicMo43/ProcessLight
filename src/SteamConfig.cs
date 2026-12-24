@@ -310,13 +310,14 @@ namespace ProcessLight
             }
         }
 
-        /// <summary>Écrit ce qui est en attente si Steam est fermé, puis efface ce que les règles supprimées ont laissé.</summary>
+        /// <summary>Écrit ce qui est en attente si Steam est fermé, remet les fichiers qu'il appelle encore, puis efface ce que les règles supprimées ont laissé.</summary>
         /// <returns>Vrai si Steam est maintenant en accord avec les règles.</returns>
         public bool Sync()
         {
             lock (gate)
             {
                 bool agreed = Settle();
+                store.Restore(calls.SelectMany(LaunchNames).Distinct(StringComparer.OrdinalIgnoreCase));
                 store.Sweep(Unused);
                 return agreed;
             }
@@ -443,6 +444,9 @@ namespace ProcessLight
         private bool CallsUs(string options) { return Calls(options, store.LaunchDirectory) || Calls(options, "\\" + FormerName.Name + "\\lancement"); }
         private static bool Calls(string options, string launchDir) { return options.IndexOf(launchDir + "\\", StringComparison.OrdinalIgnoreCase) >= 0; }
 
+        /// <summary>Noms, sans extension, des fichiers de lancement que ces options appellent. Seulement ceux que RuleStore a pu écrire.</summary>
+        private IEnumerable<string> LaunchNames(string options) { return Regex.Matches(options, Regex.Escape(store.LaunchDirectory + "\\") + @"([a-z0-9_-]+)\.cmd", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Cast<Match>().Select(m => m.Groups[1].Value); }
+
         private static void Add(Dictionary<string, Dictionary<int, string>> work, string file, int appId, string value)
         {
             Dictionary<int, string> changes;
@@ -453,7 +457,8 @@ namespace ProcessLight
         private List<FileInfo> Accounts()
         {
             // Aucune règle ne passe ni n'est passée par Steam : ses fichiers ne regardent pas ProcessLight.
-            if (!store.All().Any(Wanted) && !Directory.EnumerateFiles(store.LaunchDirectory, "*.cmd").Any()) return new List<FileInfo>();
+            // Le dossier des copies dit qu'il les a déjà modifiés : une ancienne ligne peut y revenir, même une fois tout effacé ici.
+            if (!store.All().Any(Wanted) && !Directory.Exists(backupDir) && !Directory.EnumerateFiles(store.LaunchDirectory, "*.cmd").Any()) return new List<FileInfo>();
             steamRoot = findSteam() ?? steamRoot;
             string users = steamRoot == null ? null : Path.Combine(steamRoot, "userdata");
             if (users == null || !Directory.Exists(users)) return new List<FileInfo>();

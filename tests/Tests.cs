@@ -855,6 +855,54 @@ namespace ProcessLight.Tests
             b.Keys.Dispose();
         }
 
+        private static void Test_ancienne_ligne_Steam_revenue_apres_la_suppression_de_la_regle()
+        {
+            Topology t = Topology.Detect();
+            foreach (bool another in new[] { false, true }) // la dernière règle Steam, ou une parmi d'autres
+            {
+                string exe = "jeurevenu" + (another ? "2" : "1") + ".exe", name = Path.GetFileNameWithoutExtension(exe);
+                var b = new Bench("menage-revenue-" + another, Config);
+                string account = Account(b.Root, 0), command = "\"" + Copy(exe) + "\" --dormir 60", rest = another ? "autre.cmd" : "";
+                Action<string> starts = delegate(string when) { True(File.Exists(b.Store.LaunchFile(exe)), when + " : Steam appelle un fichier absent"); LaunchLikeSteam(b.Store, exe, command); Equal(t.All, Mask(WaitFor(name, 1))); KillAll(name); };
+                if (another) b.Store.Save(new Rule { Exe = "autre.exe", Title = "Autre", Protected = true, MaskValue = 3, AppId = 440 });
+                b.Pass(); string without = File.ReadAllText(account);
+                b.Store.Save(new Rule { Exe = exe, Title = "Jeu", Protected = true, MaskValue = 3, AppId = 730 }); b.Pass();
+                string with = File.ReadAllText(account);
+                b.Store.Delete(exe); b.Pass(); Equal(rest, Launching(b.Store)); Equal(without, File.ReadAllText(account));
+
+                // Une copie de sauvegarde-steam remise à la main, par exemple. Steam ouvert : le jeu doit démarrer tout de suite.
+                File.WriteAllText(account, with); b.SteamOpen = true;
+                b.Pass(); starts("Steam ouvert");
+                File.Delete(b.Store.LaunchFile(exe)); b.Reopen(); b.Pass(); starts("ProcessLight relancé");
+                Equal(ResetState.Planned, b.Step("Steam").State); Equal(0, b.Watch.Current.Count);
+
+                // Steam fermé : la ligne part, puis son fichier.
+                b.SteamOpen = false; b.Pass();
+                Equal(rest, Launching(b.Store)); Equal(without, File.ReadAllText(account));
+                b.Keys.Dispose();
+            }
+        }
+
+        private static void Test_fichier_de_lancement_disparu_refait_avec_les_coeurs_de_sa_regle()
+        {
+            var b = new Bench("menage-disparu", Config);
+            b.Store.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 }); b.Pass();
+            string file = b.Store.LaunchFile("cs2.exe"), right = File.ReadAllText(file);
+            File.Delete(file); b.Pass(); Equal(right, File.ReadAllText(file)); // effacé par un antivirus, par exemple
+            // Un dossier du même nom prend sa place : le refus se voit, puis disparaît.
+            File.Delete(file); Directory.CreateDirectory(file); b.Pass();
+            Equal("Le fichier de lancement de cs2.exe n'a pas pu être écrit", string.Join(" / ", b.Watch.Troubles.Select(a => a.Text.Split(new[] { " : " }, StringSplitOptions.None)[0])));
+            Directory.Delete(file); b.Seconds += 31; b.Pass(); Equal(right, File.ReadAllText(file)); Equal(0, b.Watch.Troubles.Count);
+            b.Keys.Dispose();
+        }
+
+        private static void Test_sans_regle_Steam_ni_passe_ses_fichiers_ne_regardent_pas_ProcessLight()
+        {
+            var b = new Bench("menage-jamais", Config.Substring(0, Config.Length - 4)); // abîmé
+            b.Pass(); Equal(0, b.Watch.Troubles.Count); Equal(false, b.Link.HasWork);
+            b.Keys.Dispose();
+        }
+
         private static void Test_fichier_de_lancement_garde_tant_que_Steam_l_appelle_encore()
         {
             var b = new Bench("menage-appele", Config);

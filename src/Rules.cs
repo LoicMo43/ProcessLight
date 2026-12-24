@@ -430,6 +430,32 @@ namespace ProcessLight
             }
         }
 
+        /// <summary>
+        /// Remet les fichiers de lancement que Steam appelle et qui n'existent plus : sans eux, le jeu ne démarrerait pas. Une ancienne ligne peut revenir
+        /// après la suppression de sa règle, avec une copie de la configuration de Steam par exemple : le jeu démarre alors avec tous ses cœurs, et Sweep efface le fichier une fois la ligne retirée.
+        /// </summary>
+        /// <param name="called">Leurs noms, sans extension.</param>
+        public void Restore(IEnumerable<string> called)
+        {
+            lock (gate)
+                foreach (string name in called.Where(n => !File.Exists(LaunchFile(n))))
+                {
+                    Rule rule = rules.Values.FirstOrDefault(r => r.Protected && NameOf(r).Equals(name, StringComparison.OrdinalIgnoreCase));
+                    string exe = rule == null ? name : rule.Exe;
+                    if (launchErrors.ContainsKey(exe)) continue; // refusé il y a peu : RetryLaunchFiles dira quand réessayer
+                    try
+                    {
+                        WriteLaunchFile(exe, rule == null || Outdated(rule) ? (ulong?)null : rule.MaskValue, rule);
+                        viaSteam.Add(name);
+                    }
+                    catch (Exception e)
+                    {
+                        if (!Disk.Refused(e)) throw;
+                        launchErrors[exe] = e.Message;
+                    }
+                }
+        }
+
         private string NameOf(Rule rule) { return Path.GetFileNameWithoutExtension(LaunchFile(rule.Exe)); }
 
         /// <summary>Met ce fichier en accord avec les règles sans arrêter l'appelant : un refus est retenu dans LaunchErrors.</summary>
