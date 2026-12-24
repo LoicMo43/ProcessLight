@@ -153,6 +153,7 @@ namespace ProcessLight
         private readonly long born = DateTime.UtcNow.ToFileTimeUtc();
         /// <summary>Programmes ouverts au passage précédent, reliés à leurs parents.</summary>
         private List<ProcInfo> last = new List<ProcInfo>();
+        private long lastAt;
         private Dictionary<string, long> lastCpu = new Dictionary<string, long>();
         private long lastTime;
         private readonly Dictionary<string, Tracked> tracked = new Dictionary<string, Tracked>();
@@ -232,11 +233,16 @@ namespace ProcessLight
             return trace;
         }
 
+        /// <summary>Tous les processus du dernier passage, Windows et anticheats compris.</summary>
+        /// <param name="at">Quand Windows les a donnés (Stopwatch.GetTimestamp).</param>
+        public List<ProcInfo> Open(out long at) { lock (gate) { at = lastAt; return last; } }
+
         public List<ProgramEntry> Tick()
         {
             lock (gate)
             {
                 List<ProcInfo> all = ProcessScanner.Snapshot();
+                lastAt = Stopwatch.GetTimestamp();
                 ProcessScanner.Link(all, last);
                 last = all;
                 Dictionary<string, ProgramEntry> entries = Describe(all);

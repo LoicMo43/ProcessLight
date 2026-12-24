@@ -34,6 +34,12 @@ namespace ProcessLight
             new Shade("Track", "#343843", "#8A91A0"),
             new Shade("Knob", "#C9CCD4", "#FFFFFF"),
             new Shade("Thumb", "#3A3F4B", "#B4BAC6"),
+            // Cases de la page « Processus », de la moins à la plus chargée : l'ambre de l'accent, de plus en plus présent
+            new Shade("Heat0", "#1B1916", "#F3F1ED"),
+            new Shade("Heat1", "#2B251A", "#F3EADA"),
+            new Shade("Heat2", "#42351F", "#F3E0BD"),
+            new Shade("Heat3", "#614C25", "#F2D399"),
+            new Shade("Heat4", "#7D602B", "#F2C268"),
             // Textes
             new Shade("Text", "#E8E9ED", "#1B1E24"),
             new Shade("Muted", "#9BA1AE", "#505665"),

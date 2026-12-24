@@ -3830,9 +3830,10 @@ namespace ProcessLight.Tests
         private static extern bool SetKernelObjectSecurity(IntPtr handle, int what, byte[] descriptor);
 
         /// <summary>Comme un programme ouvert en administrateur : ses cœurs se lisent, mais Windows refuse qu'on y touche.</summary>
-        private static void Refuse(Process p, bool refuse)
+        /// <param name="all">Refuse même d'être ouvert, comme un anticheat.</param>
+        private static void Refuse(Process p, bool refuse, bool all = false)
         {
-            var rights = new RawSecurityDescriptor((refuse ? "D:(D;;0x0200;;;WD)" : "D:") + "(A;;GA;;;WD)");
+            var rights = new RawSecurityDescriptor((refuse ? "D:(D;;" + (all ? "GA" : "0x0200") + ";;;WD)" : "D:") + "(A;;GA;;;WD)");
             var bytes = new byte[rights.BinaryLength];
             rights.GetBinaryForm(bytes, 0);
             True(SetKernelObjectSecurity(p.Handle, 4, bytes), "droits du faux programme");
@@ -4578,15 +4579,16 @@ namespace ProcessLight.Tests
             string xaml;
             using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))) xaml = reader.ReadToEnd();
             List<string> used = Regex.Matches(xaml, @"\{DynamicResource (\w+)\}").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
-            Equal("", string.Join(" ", used.Except(Theme.Colors(false).Keys))); // un nom mal écrit ne donnerait aucune erreur, juste un élément sans couleur
+            IEnumerable<string> own = Regex.Matches(xaml, "x:Key=\"(\\w+)\"").Cast<Match>().Select(m => m.Groups[1].Value); // une largeur de colonne, par exemple
+            Equal("", string.Join(" ", used.Except(Theme.Colors(false).Keys).Except(own))); // un nom mal écrit ne donnerait aucune erreur, juste un élément sans couleur
             Equal("", string.Join(" ", Regex.Matches(xaml, "\"#[0-9A-Fa-f]{3,8}\"").Cast<Match>().Select(m => m.Value))); // une couleur fixe ne suivrait pas le mode
 
             Func<byte, double> linear = v => v / 255.0 <= 0.03928 ? v / 255.0 / 12.92 : Math.Pow((v / 255.0 + 0.055) / 1.055, 2.4);
             Func<Color, double> luminance = c => 0.2126 * linear(c.R) + 0.7152 * linear(c.G) + 0.0722 * linear(c.B);
             var pairs = new Dictionary<string, string>
             {
-                { "Text", "Back Panel Card Field Hover Selected Raised" }, { "Muted", "Back Panel Card Field Hover Selected" }, { "Good", "Card" },
-                { "Bad", "Back Panel Card Hover Selected" }, { "AccentText", "Panel Card Hover Selected" }, { "OnAccent", "Accent" }
+                { "Text", "Back Panel Card Field Hover Selected Raised Heat0 Heat1 Heat2 Heat3 Heat4" }, { "Muted", "Back Panel Card Field Hover Selected" }, { "Good", "Card" },
+                { "Bad", "Back Panel Card Hover Selected" }, { "AccentText", "Back Panel Card Hover Selected" }, { "OnAccent", "Accent" }
             };
             foreach (bool light in new[] { false, true })
                 foreach (KeyValuePair<string, string> pair in pairs)
@@ -4595,6 +4597,186 @@ namespace ProcessLight.Tests
                         double a = luminance(Theme.Colors(light)[pair.Key]), b = luminance(Theme.Colors(light)[back]), contrast = (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
                         True(contrast >= 4.5, pair.Key + " lisible sur " + back + (light ? " en clair" : " en sombre") + ", contraste " + contrast.ToString("0.0")); // seuil WCAG AA
                     }
+        }
+
+        // ---- Processus ----
+
+        private static ProcInfo Busy(int pid, string name, long cpu, long memory, long transferred, long created = 1) { return new ProcInfo { Pid = pid, Name = name, CreateTime = created, CpuTime = cpu, Memory = memory, Transferred = transferred }; }
+        private static GpuShare Share(int pid, int gpu, int engine, string type, double percent) { return new GpuShare { Pid = pid, Gpu = gpu, Engine = engine, Type = type, Percent = percent }; }
+        private static Dictionary<string, ProcInfo> Earlier(params ProcInfo[] list) { return list.ToDictionary(p => Originals.Id(p.Pid, p.CreateTime)); }
+
+        private static void Test_consommation_calculee_entre_deux_mesures()
+        {
+            const double Second = 1e7;
+            var open = new List<ProcInfo> { Busy(10, "Discord.exe", 3000000, 100, 5000), Busy(11, "discord.exe", 2000000, 50, 0), Busy(12, "neuf.exe", 1000000, 7, 300), Busy(13, "repris.exe", 1000000, 1, 0, 9) };
+            var before = Earlier(Busy(10, "Discord.exe", 1000000, 90, 1000), Busy(11, "discord.exe", 1000000, 50, 0), Busy(13, "ancien.exe", 9000000, 1, 900000));
+            var gpu = new List<GpuShare>
+            {
+                Share(10, 0, 0, "3D", 10), Share(10, 0, 7, "Video Encode", 12), Share(11, 0, 0, "3D", 5), // 15 % de 3D à eux deux : c'est plus que l'encodage
+                Share(12, 1, 0, "3D", 0), Share(12, 0, 4, "Copy", 0.01), Share(12, 0, 0, "3D", 0)
+            };
+            UsageReading r = Usage.Read(open, before, 2 * Second, gpu, 10);
+            Equal(4, r.Count); Equal(3, r.Programs.Count);
+            Consumption discord = r.Programs.Single(p => p.Exe == "Discord.exe"), fresh = r.Programs.Single(p => p.Exe == "neuf.exe"), reused = r.Programs.Single(p => p.Exe == "repris.exe");
+            Equal(1.5, Math.Round(discord.Cpu.Value, 3)); Equal(150L, discord.Memory); Equal(2000.0, discord.Transfer.Value);
+            Equal(15.0, discord.Gpu.Value); Equal("GPU 0 - 3D", discord.Engine);
+            Equal("GPU 0 - Video Encode", discord.Processes.Single(p => p.Pid == 10).Engine); Equal(12.0, discord.Processes.Single(p => p.Pid == 10).Gpu.Value);
+            Equal(0.5, Math.Round(fresh.Cpu.Value, 3)); Equal(150.0, fresh.Transfer.Value); // ouvert entre les deux mesures : tout compte
+            Equal("GPU 0 - 3D", fresh.Engine); // au repos, toujours le même nom
+            Equal(0.5, Math.Round(reused.Cpu.Value, 3)); // même numéro, autre programme : rien à voir avec l'ancien
+            Equal(0.0, reused.Gpu.Value); Equal(null, reused.Engine);
+            Equal(15.0, r.Gpu.Value); Equal(2150.0, r.Transfer.Value);
+
+            // Première mesure, et Windows muet sur la carte graphique : « inconnu », pas zéro.
+            r = Usage.Read(open, null, 0, null, 10);
+            Equal(false, r.Gpu.HasValue || r.Transfer.HasValue || r.Programs.Any(p => p.Cpu.HasValue || p.Transfer.HasValue || p.Gpu.HasValue));
+            Equal(150L, r.Programs[0].Memory);
+        }
+
+        private static void Test_mesures_vraies_meme_sur_un_programme_qui_refuse_d_etre_ouvert()
+        {
+            // Sa propre mémoire et ses propres lectures, comparées à ce que Windows en dit.
+            int me = Process.GetCurrentProcess().Id;
+            string file = Path.Combine(work, "lecture.bin");
+            File.WriteAllBytes(file, new byte[30 << 20]);
+            ProcInfo first = Snap(me);
+            var kept = new byte[100 << 20];
+            for (int i = 0; i < kept.Length; i += 4096) kept[i] = 1;
+            Equal(30 << 20, File.ReadAllBytes(file).Length);
+            ProcInfo second = Snap(me);
+            True(second.Transferred - first.Transferred >= 30 << 20, "lecture comptée");
+            True(second.Memory - first.Memory > 60 << 20, "mémoire comptée, " + (second.Memory - first.Memory));
+            GC.KeepAlive(kept);
+
+            Process p = Fake("occupemesure.exe", "--bruler 20 \"" + Path.Combine(work, "occupemesure.txt") + "\"");
+            WaitFor("occupemesure", 1);
+            Refuse(p, true, true);
+            ulong unread;
+            Equal(ApplyResult.Denied, Affinity.Read(Snap(p.Id), Kind.Normal, out unread));
+            Topology t = Topology.Detect();
+            RuleStore s = Store("mesure", t);
+            Watch watch = Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, null, () => false, x => false), t);
+            watch.Pass(true);
+            Equal(null, watch.Usage.Last); // page fermée : rien n'est mesuré
+            watch.Usage.Wanted = true;
+            watch.Pass(true);
+            Equal(false, watch.Usage.Last.Programs.Any(c => c.Cpu.HasValue)); // il en faut deux
+            Thread.Sleep(1000);
+            watch.Pass(true);
+            Equal(0, watch.Errors.Count);
+            UsageReading r = watch.Usage.Last;
+            Consumption busy = r.Programs.Single(c => c.Exe == "occupemesure.exe");
+            True(busy.Cpu.Value > 50.0 / Environment.ProcessorCount, "processeur mesuré, " + busy.Cpu); True(busy.Memory > 1 << 20, "mémoire mesurée");
+            True(r.Programs.Any(c => c.Exe == "svchost.exe" && c.Processes.Count > 1), "Windows compris");
+            True(r.Memory > 0 && r.Memory <= 100 && r.Installed > 1L << 30, "mémoire du PC");
+            True(r.GpuProblem != null || r.Gpu.HasValue, "carte graphique lue, ou raison donnée");
+            watch.Usage.Wanted = false;
+            watch.Pass(true);
+            Equal(null, watch.Usage.Last);
+            p.Kill(); p.WaitForExit(2000); // tenu depuis son démarrage : le refus ne vaut que pour ceux qui l'ouvrent après
+        }
+
+        private static void Test_moteurs_de_carte_graphique_bien_nommes()
+        {
+            Equal("3D", Counters.TypeOf("3D")); Equal("Video Encode", Counters.TypeOf("VideoEncode")); Equal("Compute 0", Counters.TypeOf("Compute_0")); Equal("Video Decode", Counters.TypeOf("VideoDecode"));
+        }
+
+        private static Consumption Using(string exe, double cpu, double memory, double transfer, double gpu, string engine, int count = 1)
+        {
+            return new Consumption
+            {
+                Exe = exe, Cpu = cpu, Memory = (long)(memory * 1048576), Transfer = transfer * 1048576, Gpu = gpu, Engine = engine,
+                Processes = Enumerable.Range(1, count).Select(i => new Consumption { Exe = exe, Pid = Math.Abs(exe.GetHashCode() % 9000) * 10 + i, Cpu = cpu / count, Memory = (long)(memory * 1048576 * 2 * i / count / (count + 1)), Transfer = transfer * 1048576 / count, Gpu = gpu / count, Engine = engine }).ToList()
+            };
+        }
+
+        /// <summary>À peu près la capture d'écran qui a servi de modèle.</summary>
+        private static UsageReading FakeReading()
+        {
+            var programs = new List<Consumption>
+            {
+                Using("vmmemWSL", 2.4, 5268.9, 0.1, 0, null), Using("Discord.exe", 0.3, 1044.9, 0.1, 0, "GPU 0 - 3D", 6), Using("claude.exe", 0.4, 909.5, 0.1, 0, "GPU 0 - 3D", 14),
+                Using("cs2.exe", 41.3, 4840.6, 12.7, 87.4, "GPU 0 - 3D"), Using("firefox.exe", 3, 854.1, 0, 2.3, "GPU 0 - 3D", 11), Using("steam.exe", 0.1, 45.6, 0, 0, "GPU 0 - 3D"),
+                Using("MsMpEng.exe", 1.8, 361, 1.1, 0, null), Using("explorer.exe", 0.1, 165.4, 0, 0.1, "GPU 0 - 3D"), Using("svchost.exe", 0.6, 612.2, 0.1, 0, null, 74),
+                Using("Taskmgr.exe", 2, 73.9, 0.1, 0, "GPU 0 - 3D"), Using("sunshine.exe", 0.8, 70.5, 0, 9.1, "GPU 0 - Video Encode"), Using("dwm.exe", 0.8, 41.2, 0, 0.2, "GPU 0 - 3D"),
+                Using("BEService.exe", 0, 15.3, 0, 0, null), Using("lsass.exe", 0, 14, 0, 0, null), Using("ProcessLight.exe", 0.4, 33.8, 0, 0, "GPU 0 - 3D"), Using("audiodg.exe", 0.2, 12.1, 0, 0, null),
+                Using("SearchHost.exe", 0.3, 144.9, 0.1, 0, "GPU 0 - 3D"), Using("ctfmon.exe", 0, 119.7, 0, 0, null), Using("RuntimeBroker.exe", 0, 14.6, 0.1, 0, null, 9), Using("node.exe", 0, 15.1, 0, 0, null),
+                Using("System", 0.4, 0.1, 0.3, 0, "GPU 0 - 3D"), Using("csrss.exe", 0, 3.2, 0, 0, "GPU 0 - 3D", 2), Using("spoolsv.exe", 0, 6.3, 0, 0, null)
+            };
+            return new UsageReading { Programs = programs, Count = programs.Sum(p => p.Processes.Count), Memory = 51, Installed = 32L << 30, Transfer = 14.5 * 1048576, Gpu = 87.4, Disk = 2, Network = 14.2e6 / 8 };
+        }
+
+        private static void Test_page_des_processus()
+        {
+            Topology t = X3D();
+            RuleStore s = Store("processus", t);
+            s.Save(new Rule { Exe = "Discord.exe", Title = "Discord", MaskValue = t.WithoutCore0 });
+            s.Save(new Rule { Exe = "firefox.exe", Title = "Firefox", MaskValue = t.WithoutSmt });
+            Watch watch = Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, null, () => false, x => false), t);
+            MainWindow ui = Ui(watch, Short("processus", new FakePower()));
+            var programs = new List<ProgramEntry>
+            {
+                new ProgramEntry { Exe = "Discord.exe", Title = "Discord", Count = 6, HasWindow = true, Applied = ApplyResult.Applied, Masks = Enumerable.Repeat(t.WithoutCore0, 6).ToList() },
+                new ProgramEntry { Exe = "firefox.exe", Title = "Firefox", Count = 11, HasWindow = true, Applied = ApplyResult.Denied, Masks = new List<ulong> { 0 } },
+                new ProgramEntry { Exe = "node.exe", Title = "Node", Count = 1 }
+            };
+            ui.Update(programs);
+            Equal(false, ui.ShowsProcesses);
+            int asked = 0;
+            ui.MeasureNow += delegate { asked++; };
+            Part<RadioButton>(ui, "NavProcesses").IsChecked = true;
+            Equal(true, ui.ShowsProcesses); Equal(1, asked); Equal(Visibility.Visible, Part<TextBlock>(ui, "ProcessEmpty").Visibility);
+
+            var list = Part<ListBox>(ui, "ProcessList");
+            Func<List<ProcessRow>> rows = () => list.Items.Cast<ProcessRow>().ToList();
+            Func<string, ProcessRow> row = key => rows().Single(r => r.Key == key);
+            Func<string, Button> head = name => Part<Grid>(ui, "ProcessHeads").Children.OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b).Split(',')[0] == name);
+            Func<string, string> plain = text => Regex.Replace(text, @"\s", " "); // le séparateur des milliers est une espace insécable
+            watch.Usage.Last = FakeReading();
+            ui.Update(programs);
+            // Le plus gourmand en mémoire d'abord, Windows et anticheats compris.
+            Equal(FakeReading().Programs.Count, rows().Count); Equal("vmmemwsl cs2.exe discord.exe", string.Join(" ", rows().Take(3).Select(r => r.Key)));
+            Equal("5 268,9 Mo", plain(row("vmmemwsl").Line.Memory)); Equal("0,3 %", row("discord.exe").Line.Cpu); Equal("0 %", row("node.exe").Line.Cpu); Equal("1,1 Mo/s", row("msmpeng.exe").Line.Transfer);
+            Equal("Discord (6)", row("discord.exe").Line.Title); Equal("Hôte de service (74)", row("svchost.exe").Line.Title);
+            Equal("3 3 3 4", row("cs2.exe").Line.CpuHeat + " " + row("vmmemwsl").Line.MemoryHeat + " " + row("cs2.exe").Line.TransferHeat + " " + row("cs2.exe").Line.GpuHeat);
+            Equal("Mémoire, 51 %", System.Windows.Automation.AutomationProperties.GetName(head("Mémoire"))); True(Part<TextBlock>(ui, "ProcessSummary").Text.EndsWith("Disque 2 %  ·  Réseau 14,2 Mbit/s"), Part<TextBlock>(ui, "ProcessSummary").Text);
+            // La règle, telle qu'elle est écrite dans l'onglet « Règles ».
+            Equal("Sans cœur 0", row("discord.exe").Line.Rule); Equal(false, row("discord.exe").Line.Failing); Equal("", row("node.exe").Line.Rule);
+            Equal("Refusé", row("firefox.exe").Line.Rule); Equal(true, row("firefox.exe").Line.Failing);
+
+            // Tri : le plus chargé d'abord, l'inverse au second clic, et les noms de A à Z.
+            Press(head("GPU")); Equal("cs2.exe sunshine.exe firefox.exe", string.Join(" ", rows().Take(3).Select(r => r.Key)));
+            Press(head("GPU")); Equal("firefox.exe sunshine.exe cs2.exe", string.Join(" ", rows().Skip(rows().Count - 3).Select(r => r.Key)));
+            Press(head("Nom")); Equal("audiodg.exe", rows()[0].Key);
+
+            // Déplié, choisi, trié : tout tient d'une mesure à l'autre.
+            ProcessRow discord = row("discord.exe");
+            Equal(true, discord.Expandable); Equal(false, row("cs2.exe").Expandable);
+            list.SelectedItem = discord;
+            typeof(ProcessPage).GetMethod("Toggle", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(typeof(MainWindow).GetField("processes", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(ui), new object[] { discord });
+            Equal(6, rows().Count(r => r.Parent == "discord.exe"));
+            Press(head("Mémoire"));
+            watch.Usage.Last = FakeReading(); ui.Update(programs);
+            List<ProcessRow> shown = rows();
+            int at = shown.IndexOf(discord);
+            True(at >= 0 && ReferenceEquals(discord, list.SelectedItem), "même ligne, toujours choisie"); Equal(true, discord.Expanded);
+            Equal(6, shown.Skip(at + 1).Take(6).Count(r => r.Parent == "discord.exe")); True(shown[at + 1].Line.Title.EndsWith("6"), "le plus gros processus d'abord");
+
+            // Vers ses cœurs, même pour un programme en fond ; jamais pour Windows ou un anticheat.
+            var choose = Part<Button>(ui, "ProcessCores");
+            Equal(true, choose.IsEnabled);
+            foreach (string never in new[] { "beservice.exe", "svchost.exe" }) { list.SelectedItem = row(never); Equal(false, choose.IsEnabled); }
+            list.SelectedItem = row("node.exe"); Press(choose);
+            Equal(Visibility.Visible, Part<Grid>(ui, "CoresPage").Visibility); Equal("Node", Part<TextBlock>(ui, "DTitle").Text); Equal("node.exe", ((Row)Part<ListBox>(ui, "List").SelectedItem).Exe);
+            Equal(false, ui.ShowsProcesses);
+
+            // Recherche par nom ou par numéro.
+            Part<RadioButton>(ui, "NavProcesses").IsChecked = true;
+            var search = Part<TextBox>(ui, "ProcessSearch");
+            search.Text = "disc"; Equal("discord.exe", rows().First().Key);
+            search.Text = FakeReading().Programs.Single(p => p.Exe == "cs2.exe").Processes[0].Pid.ToString(); Equal("cs2.exe", rows().Single().Key);
+            search.Text = "introuvable"; Equal(0, rows().Count); True(Part<TextBlock>(ui, "ProcessEmpty").Text.Contains("introuvable"), "dit pourquoi c'est vide");
+            ui.Window.Close();
         }
 
         // ---- Icônes ----
@@ -4836,6 +5018,17 @@ namespace ProcessLight.Tests
             shortThreads.Apply(0); Capture(ui, folder, "9-threads-courts-applique");
             power.Current = FakePower.High; ui.Update(programs); Capture(ui, folder, "9-threads-courts-autre-mode");
             ui.Window.Width = 1900; ui.Window.Height = 1000; Capture(ui, folder, "9-threads-courts-grande-fenetre");
+            // Les processus : mesurés, dépliés, puis en petite et en grande fenêtre.
+            Part<RadioButton>(ui, "NavProcesses").IsChecked = true;
+            ui.Window.Width = 1060; ui.Window.Height = 720; Capture(ui, folder, "17-processus-premiere-mesure");
+            watch.Usage.Last = FakeReading(); ui.Update(programs); Capture(ui, folder, "17-processus");
+            var table = Part<ListBox>(ui, "ProcessList");
+            table.SelectedItem = table.Items.Cast<ProcessRow>().Single(r => r.Key == "discord.exe");
+            table.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(table), 0, System.Windows.Input.Key.Right) { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+            Capture(ui, folder, "17-processus-deplie");
+            table.SelectedItem = table.Items.Cast<ProcessRow>().Single(r => r.Key == "msmpeng.exe"); Capture(ui, folder, "17-processus-windows");
+            ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "17-processus-petite-fenetre");
+            ui.Window.Width = 1900; ui.Window.Height = 1000; Capture(ui, folder, "17-processus-grande-fenetre");
             Part<RadioButton>(ui, "NavCores").IsChecked = true; Capture(ui, folder, "6-grande-fenetre");
             ui.Window.Width = 1060; ui.Window.Height = 720;
             Part<RadioButton>(ui, "NavSettings").IsChecked = true; Capture(ui, folder, "11-reglages");

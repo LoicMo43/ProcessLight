@@ -26,6 +26,8 @@ namespace ProcessLight
         public readonly SteamLink Link;
         public readonly Topology Topology;
         public readonly Journal Journal;
+        /// <summary>Ce que consomme chaque programme, pour la page « Processus ».</summary>
+        public readonly Usage Usage = new Usage();
 
         private readonly Alerts alerts;
         private readonly Dictionary<string, string> signaled = new Dictionary<string, string>();
@@ -73,6 +75,8 @@ namespace ProcessLight
             // Fenêtre fermée, ni appli ni launcher à régler, et rien à rendre : on ne regarde même pas la liste des programmes.
             if (windowVisible || Store.NeedsWatching || Engine.HasOriginals || Engine.OriginalsError != null || Engine.Folders.LastError != null)
                 Journal.Guard("la lecture des programmes ouverts", delegate { programs = Engine.Tick(); });
+            if (!Usage.Wanted) Usage.Stop();
+            else if (programs != null) Journal.Guard("la mesure des processus", delegate { long at; List<ProcInfo> open = Engine.Open(out at); Usage.Measure(open, at); });
 
             TellAside();
             News = new List<Alert>();

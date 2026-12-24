@@ -228,6 +228,49 @@
       </Setter>
     </Style>
 
+    <!-- Tableau des processus : mêmes largeurs pour les titres et pour les lignes. -->
+    <GridLength x:Key="WRule">146</GridLength>
+    <GridLength x:Key="WCpu">86</GridLength>
+    <GridLength x:Key="WMemory">94</GridLength>
+    <GridLength x:Key="WTransfer">94</GridLength>
+    <GridLength x:Key="WGpu">68</GridLength>
+    <GridLength x:Key="WEngine">152</GridLength><!-- 0 dans une fenêtre étroite : ProcessPage.cs -->
+    <Style x:Key="ColumnHead" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="B" Background="Transparent" CornerRadius="6" Padding="8,6,10,7">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Bottom"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- Case chiffrée : Tag porte la charge, de 0 à 4. -->
+    <Style x:Key="Heat" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource Heat0}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Back}"/>
+      <Setter Property="BorderThickness" Value="0,0,1,0"/>
+      <Setter Property="Padding" Value="4,0,10,0"/>
+      <Style.Triggers>
+        <Trigger Property="Tag" Value="1"><Setter Property="Background" Value="{DynamicResource Heat1}"/></Trigger>
+        <Trigger Property="Tag" Value="2"><Setter Property="Background" Value="{DynamicResource Heat2}"/></Trigger>
+        <Trigger Property="Tag" Value="3"><Setter Property="Background" Value="{DynamicResource Heat3}"/></Trigger>
+        <Trigger Property="Tag" Value="4"><Setter Property="Background" Value="{DynamicResource Heat4}"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="Figure" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="HorizontalAlignment" Value="Right"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
     <Style x:Key="CardBox" TargetType="Border">
       <Setter Property="Background" Value="{DynamicResource Card}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
@@ -277,6 +320,12 @@
           </RadioButton>
           <Ellipse x:Name="ShortAlert" Style="{StaticResource RailDot}" Visibility="Collapsed"/>
         </Grid>
+        <RadioButton x:Name="NavProcesses" DockPanel.Dock="Top" Style="{StaticResource Rail}" GroupName="nav" Tag="&#xE9D9;" AutomationProperties.Name="Processus, tout le PC">
+          <StackPanel>
+            <TextBlock Text="Processus" Style="{StaticResource RailName}"/>
+            <TextBlock Text="tout le PC" Style="{StaticResource RailScope}"/>
+          </StackPanel>
+        </RadioButton>
         <Grid DockPanel.Dock="Bottom">
           <RadioButton x:Name="NavSettings" Style="{StaticResource Rail}" GroupName="nav" Tag="&#xE713;" AutomationProperties.Name="Réglages">
             <TextBlock Text="Réglages" Style="{StaticResource RailName}"/>
@@ -684,6 +733,132 @@
             <Button x:Name="ShortApply" Style="{StaticResource Primary}" Content="Appliquer"/>
           </StackPanel>
           <TextBlock x:Name="ShortStatus" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="13" Margin="0,0,16,0" AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
+      </Border>
+    </Grid>
+
+    <!-- Processus : ce que consomme chaque programme, à la façon du gestionnaire des tâches. Titres des colonnes : ProcessPage.cs. -->
+    <Grid x:Name="ProcessPane" Grid.Column="1" Visibility="Collapsed">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <DockPanel Margin="24,22,24,10">
+        <Border DockPanel.Dock="Right" Width="230" VerticalAlignment="Center" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="7" Margin="16,0,0,0">
+          <Grid>
+            <TextBlock x:Name="ProcessSearchHint" Text="Nom ou numéro" Foreground="{DynamicResource Muted}" Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            <TextBox x:Name="ProcessSearch" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" Padding="9,8" AutomationProperties.Name="Rechercher un processus par son nom ou son numéro"/>
+          </Grid>
+        </Border>
+        <StackPanel>
+          <TextBlock Text="Processus" FontSize="24" FontWeight="SemiBold"/>
+          <TextBlock x:Name="ProcessSummary" Foreground="{DynamicResource Muted}" FontSize="13" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+      </DockPanel>
+
+      <Border Grid.Row="1" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="17,0,18,0">
+        <Grid x:Name="ProcessHeads">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="{StaticResource WRule}"/>
+            <ColumnDefinition Width="{StaticResource WCpu}"/>
+            <ColumnDefinition Width="{StaticResource WMemory}"/>
+            <ColumnDefinition Width="{StaticResource WTransfer}"/>
+            <ColumnDefinition Width="{StaticResource WGpu}"/>
+            <ColumnDefinition Width="{DynamicResource WEngine}"/>
+          </Grid.ColumnDefinitions>
+        </Grid>
+      </Border>
+
+      <!-- La barre de défilement garde toujours sa place : les titres restent au-dessus de leurs colonnes. -->
+      <ListBox x:Name="ProcessList" Grid.Row="2" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible"
+               VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="Processus ouverts">
+        <ListBox.Resources>
+          <Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="MinWidth" Value="17"/></Style>
+        </ListBox.Resources>
+        <ListBox.ItemContainerStyle>
+          <Style TargetType="ListBoxItem">
+            <!-- Sinon, une ligne gardée de côté impose son ancienne largeur à toutes les autres quand la fenêtre rétrécit. -->
+            <Setter Property="Width" Value="{Binding ViewportWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding Line.Spoken}"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                  <Border x:Name="B" Background="Transparent" Padding="16,0,0,0">
+                    <ContentPresenter/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </ListBox.ItemContainerStyle>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Grid Height="30" ToolTip="{Binding Line.Exe}">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="{StaticResource WRule}"/>
+                <ColumnDefinition Width="{StaticResource WCpu}"/>
+                <ColumnDefinition Width="{StaticResource WMemory}"/>
+                <ColumnDefinition Width="{StaticResource WTransfer}"/>
+                <ColumnDefinition Width="{StaticResource WGpu}"/>
+                <ColumnDefinition Width="{DynamicResource WEngine}"/>
+              </Grid.ColumnDefinitions>
+              <DockPanel>
+                <Button x:Name="Fold" Width="24" Focusable="False" Cursor="Hand" AutomationProperties.Name="Déplier ou replier">
+                  <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                      <Border Background="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                    </ControlTemplate>
+                  </Button.Template>
+                  <TextBlock x:Name="Arrow" Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource Muted}"/>
+                </Button>
+                <Border x:Name="Tile" Width="20" Height="20" CornerRadius="5" Background="{DynamicResource Tile}" Margin="2,0,10,0" VerticalAlignment="Center">
+                  <Grid>
+                    <TextBlock x:Name="Mono" Text="{Binding Line.Initial}" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Image Source="{Binding Line.Picture}" Width="20" Height="20" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                  </Grid>
+                </Border>
+                <TextBlock x:Name="Title" Text="{Binding Line.Title}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              </DockPanel>
+              <TextBlock x:Name="Rule" Grid.Column="1" Text="{Binding Line.Rule}" FontSize="13" Foreground="{DynamicResource AccentText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0"/>
+              <Border Grid.Column="2" Style="{StaticResource Heat}" Tag="{Binding Line.CpuHeat}"><TextBlock Text="{Binding Line.Cpu}" Style="{StaticResource Figure}"/></Border>
+              <Border Grid.Column="3" Style="{StaticResource Heat}" Tag="{Binding Line.MemoryHeat}"><TextBlock Text="{Binding Line.Memory}" Style="{StaticResource Figure}"/></Border>
+              <Border Grid.Column="4" Style="{StaticResource Heat}" Tag="{Binding Line.TransferHeat}"><TextBlock Text="{Binding Line.Transfer}" Style="{StaticResource Figure}"/></Border>
+              <Border Grid.Column="5" Style="{StaticResource Heat}" Tag="{Binding Line.GpuHeat}"><TextBlock Text="{Binding Line.Gpu}" Style="{StaticResource Figure}"/></Border>
+              <TextBlock Grid.Column="6" Text="{Binding Line.Engine}" FontSize="13" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0"/>
+            </Grid>
+            <DataTemplate.Triggers>
+              <DataTrigger Binding="{Binding Line.HasPicture}" Value="True">
+                <Setter TargetName="Tile" Property="Background" Value="Transparent"/>
+                <Setter TargetName="Mono" Property="Visibility" Value="Collapsed"/>
+              </DataTrigger>
+              <DataTrigger Binding="{Binding Expandable}" Value="False"><Setter TargetName="Fold" Property="Visibility" Value="Hidden"/></DataTrigger>
+              <DataTrigger Binding="{Binding Expanded}" Value="True"><Setter TargetName="Arrow" Property="Text" Value="&#xE70D;"/></DataTrigger>
+              <DataTrigger Binding="{Binding IsChild}" Value="True">
+                <Setter TargetName="Tile" Property="Visibility" Value="Hidden"/>
+                <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource Muted}"/>
+              </DataTrigger>
+              <DataTrigger Binding="{Binding Line.Failing}" Value="True"><Setter TargetName="Rule" Property="Foreground" Value="{DynamicResource Bad}"/></DataTrigger>
+            </DataTemplate.Triggers>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock x:Name="ProcessEmpty" Grid.Row="2" Style="{StaticResource Note}" Margin="28,24" TextAlignment="Center" Visibility="Collapsed"/>
+
+      <Border Grid.Row="3" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,12">
+        <DockPanel>
+          <Button x:Name="ProcessCores" DockPanel.Dock="Right" Content="Choisir ses cœurs" VerticalAlignment="Center"/>
+          <TextBlock x:Name="ProcessNote" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="0,0,20,0" AutomationProperties.LiveSetting="Polite"/>
         </DockPanel>
       </Border>
     </Grid>

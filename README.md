@@ -10,6 +10,7 @@ La barre de gauche sépare ce qui vaut pour un programme de ce qui vaut pour tou
 
 - **Cœurs, par programme :** la liste des programmes et leurs règles.
 - **Threads courts, tout le PC :** un seul réglage de Windows, pour tous les programmes.
+- **Processus, tout le PC :** ce que consomme chaque programme, comme dans le gestionnaire des tâches.
 - **Réglages :** démarrage avec Windows, mode sombre ou clair, version de ProcessLight et retour en arrière.
 
 Un point rouge apparaît là où quelque chose ne marche pas. Tu peux passer d'une page à l'autre sans perdre le programme choisi ni un choix pas encore enregistré.
@@ -98,6 +99,27 @@ Dans la barre de gauche, **Threads courts** ouvre un réglage caché de Windows 
 - Microsoft prévoit ce réglage pour les processeurs qui mélangent plusieurs sortes de cœurs. L'auteur de [hsrtsp_power_plan_policy_switcher](https://github.com/sirbardo/hsrtsp_power_plan_policy_switcher), d'où vient l'idée, conseille « Tous les processeurs » pour le jeu et observe un effet surtout sur les AMD X3D avec PBO. À mesurer sur ton PC. Son code est réservé à un usage non commercial : ProcessLight n'en reprend aucune ligne.
 - Ce réglage ne fait pas partie des règles exportées.
 
+## Processus : ce que consomme chaque programme
+
+Dans la barre de gauche, **Processus** montre tout ce qui est ouvert, Windows et anticheats compris, à la façon du gestionnaire des tâches de Windows 11. Le tableau est mesuré chaque seconde.
+
+- **Trier :** clique sur le titre d'une colonne, puis encore une fois pour inverser l'ordre. Plus une case est colorée, plus le programme consomme.
+- **Déplier :** la flèche, un double-clic ou les touches fléchées montrent les processus d'un programme un par un, avec leur numéro.
+- **Chercher :** par nom ou par numéro de processus.
+- **Choisir ses cœurs :** ouvre la page du programme sélectionné. Le bouton est éteint pour Windows, les anticheats et ce qui tourne en dehors de ta session.
+
+| Colonne | Ce qu'elle montre |
+|---|---|
+| Cœurs | les cœurs que demande la règle du programme, ou son verdict en rouge si elle ne marche pas |
+| Processeur | sa part de tout le processeur |
+| Mémoire | celle que le programme est seul à utiliser |
+| Lu et écrit | tout ce qu'il lit et écrit : ses fichiers, même ceux que Windows garde en mémoire, et ses échanges avec d'autres programmes. C'est donc souvent plus que l'activité du disque |
+| GPU, Moteur GPU | la partie de la carte graphique qu'il occupe le plus, et son nom. Dans une fenêtre étroite, le nom est masqué |
+
+- **Le disque et le réseau ne sont donnés que pour tout le PC**, sous le titre : le disque le plus occupé et la carte réseau la plus occupée. Windows réserve le détail par programme aux administrateurs, et ProcessLight ne demande jamais ces droits.
+- Rien n'est mesuré quand la page n'est pas affichée ou que la fenêtre est réduite ou fermée. Si elle reste affichée derrière un jeu, elle continue.
+- ProcessLight ne ferme aucun programme et ne change pas leur priorité.
+
 ## Importer et exporter ses règles
 
 Dans **Cœurs**, onglet **Règles**, **Exporter…** enregistre toutes tes règles dans un fichier, pour les garder, les passer sur un autre PC ou les partager. **Importer…** montre d'abord ce que contient un fichier, règle par règle : rien ne change avant que tu cliques sur **Importer**. Tes autres règles restent en place.
@@ -134,7 +156,7 @@ gh attestation verify ProcessLight.exe --repo LoicMo43/ProcessLight
 
 | | Appli | Launcher (hors Steam, Riot, Xbox) | Jeu protégé | Anticheat, Windows |
 |---|---|---|---|---|
-| Lit son nom et sa charge dans la liste globale de Windows | oui | oui | oui | oui, sans l'afficher, sauf s'il a démarré un jeu réglé |
+| Lit son nom et sa charge dans la liste globale et les compteurs de Windows, sans l'ouvrir | oui | oui | oui | oui, montrés seulement dans **Processus**, ou s'il a démarré un jeu réglé |
 | Demande à Windows dans quel dossier il est rangé, sans l'ouvrir | oui | oui | oui | non |
 | Lit l'icône de son fichier `.exe` sur le disque, pour la liste | oui | oui | jamais | jamais |
 | L'ouvre pour régler ses cœurs | seulement si tu lui donnes une règle | seulement si un de ses jeux a une règle | jamais | jamais |
@@ -270,6 +292,9 @@ Le script utilise le compilateur C# livré avec Windows (C# 5, .NET Framework 4.
 | `src\Affinity.cs` | seul endroit qui ouvre ou modifie un autre programme |
 | `src\Engine.cs` | lit les programmes ouverts et leur applique les règles |
 | `src\Icons.cs` | icônes de la liste, sans lire aucun fichier de jeu |
+| `src\Usage.cs` | ce que consomme chaque programme, entre deux mesures |
+| `src\Counters.cs` | compteurs de Windows : carte graphique, disque et réseau |
+| `src\ProcessPage.cs` | la page « Processus » : tri, recherche, lignes dépliées |
 | `src\Originals.cs` | cœurs d'origine, gardés sur le disque |
 | `src\Rules.cs` | sauvegarde et fichiers de lancement |
 | `src\verrou\Verrou.cs` | le verrou, petit programme à part, rangé dans `ProcessLight.exe` |

@@ -90,7 +90,13 @@ namespace ProcessLight
             { "msedge", "Microsoft Edge" }, { "msedgewebview2", "Microsoft Edge WebView2" }, { "devenv", "Visual Studio" },
             { "obs64", "OBS Studio" }, { "obs32", "OBS Studio" }, { "vlc", "VLC" }, { "iCUE", "iCUE" }, { "qbittorrent", "qBittorrent" },
             { "ts3client_win64", "TeamSpeak 3" }, { "zerotier-one_x64", "ZeroTier" }, { "steamwebhelper", "Steam WebHelper" },
-            { "BsgLauncher", "BSG Launcher" }, { "upc", "Ubisoft Connect" }
+            { "BsgLauncher", "BSG Launcher" }, { "upc", "Ubisoft Connect" },
+            // Windows : les noms du gestionnaire des tâches
+            { "System", "Système" }, { "explorer", "Explorateur Windows" }, { "dwm", "Gestionnaire de fenêtres du Bureau" }, { "svchost", "Hôte de service" },
+            { "Taskmgr", "Gestionnaire des tâches" }, { "SearchHost", "Rechercher" }, { "SearchIndexer", "Indexeur Windows Search" }, { "StartMenuExperienceHost", "Menu Démarrer" },
+            { "TextInputHost", "Expérience d'entrée Windows" }, { "ctfmon", "Chargeur CTF" }, { "RuntimeBroker", "Runtime Broker" }, { "WmiPrvSE", "WMI Provider Host" },
+            { "WUDFHost", "Windows Driver Foundation" }, { "MsMpEng", "Microsoft Defender Antimalware" }, { "NisSrv", "Microsoft Defender, réseau" }, { "audiodg", "Audio de Windows" },
+            { "spoolsv", "Spouleur d'impression" }, { "csrss", "Processus d'exécution client-serveur" }, { "conhost", "Hôte de la fenêtre de console" }
         };
 
         private static readonly string[] AntiCheats =

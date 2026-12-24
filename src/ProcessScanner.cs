@@ -13,6 +13,10 @@ namespace ProcessLight
         public string Name;
         public long CreateTime;
         public long CpuTime;
+        /// <summary>Mémoire que lui seul utilise, en octets : la colonne « Mémoire » du gestionnaire des tâches.</summary>
+        public long Memory;
+        /// <summary>Octets lus et écrits depuis son démarrage : fichiers, mais aussi échanges avec d'autres programmes.</summary>
+        public long Transferred;
         /// <summary>Programme qui l'a démarré, retenu même une fois fermé ; null si on ne l'a jamais vu (ProcessScanner.Link).</summary>
         public ProcInfo Parent;
         /// <summary>Ce parent est encore ouvert.</summary>
@@ -75,11 +79,13 @@ namespace ProcessLight
                 int nameBytes = (ushort)Marshal.ReadInt16(entry, 56);
                 IntPtr namePtr = Marshal.ReadIntPtr(entry, 64);
                 var p = new ProcInfo();
+                p.Memory = Marshal.ReadInt64(entry, 8);
                 p.CreateTime = Marshal.ReadInt64(entry, 32);
                 p.CpuTime = Marshal.ReadInt64(entry, 40) + Marshal.ReadInt64(entry, 48);
                 p.Pid = (int)Marshal.ReadInt64(entry, 80);
                 p.ParentPid = (int)Marshal.ReadInt64(entry, 88);
                 p.SessionId = Marshal.ReadInt32(entry, 100);
+                p.Transferred = Marshal.ReadInt64(entry, 232) + Marshal.ReadInt64(entry, 240);
                 p.Name = namePtr == IntPtr.Zero ? "" : Marshal.PtrToStringUni(namePtr, nameBytes / 2);
                 if (p.Pid != 0) list.Add(p);
                 if (next == 0) return list;

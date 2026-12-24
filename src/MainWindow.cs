@@ -98,7 +98,7 @@ namespace ProcessLight
         /// <summary>Contenu du fichier affiché à droite, en attente d'une décision.</summary>
         private List<ImportItem> importing = new List<ImportItem>();
 
-        private T Find<T>(string name) where T : class
+        internal T Find<T>(string name) where T : class
         {
             var found = Window.FindName(name) as T;
             if (found == null) throw new InvalidOperationException("Élément absent de l'interface : " + name);
@@ -119,7 +119,7 @@ namespace ProcessLight
         private readonly CheckBox showAll, autoStart, coreLock;
         // Une page par bouton de la barre de gauche. Changer de page ne perd ni le programme choisi, ni ses cœurs pas encore enregistrés.
         private readonly Dictionary<RadioButton, FrameworkElement> pages = new Dictionary<RadioButton, FrameworkElement>();
-        private readonly RadioButton navCores, navShort, navSettings, navUpdate;
+        private readonly RadioButton navCores, navShort, navProcesses, navSettings, navUpdate;
         private readonly FrameworkElement coresAlert, rulesAlert;
         private readonly FrameworkElement emptyPane, detailPane, blockedCard, proofCard, coresCard, launchCard, steamPane, manualPane, launcherPane, lockPane, modeBox, actionBar;
         private readonly Button save, delete, openSteam, makeShortcut, openLauncher, useLauncher, copyLine, restartSteam;
@@ -139,6 +139,14 @@ namespace ProcessLight
         /// <summary>Valeur choisie dans la liste et pas encore appliquée.</summary>
         private int? shortPicked;
         private string shortMessage;
+
+        // Processus : ce que consomme chaque programme.
+        private readonly FrameworkElement processPane;
+        private readonly ProcessPage processes;
+        /// <summary>Les lignes de l'onglet « Règles » au dernier passage.</summary>
+        private List<Row> ruled = new List<Row>();
+        /// <summary>La page des processus vient de s'ouvrir : il lui faut une mesure tout de suite.</summary>
+        public event Action MeasureNow;
 
         private readonly Updater updater;
         private readonly FrameworkElement updatePane;
@@ -290,10 +298,12 @@ namespace ProcessLight
             rulesAlert = Find<FrameworkElement>("RulesAlert");
             navCores = Find<RadioButton>("NavCores");
             navShort = Find<RadioButton>("NavShort");
+            navProcesses = Find<RadioButton>("NavProcesses");
             navSettings = Find<RadioButton>("NavSettings");
             navUpdate = Find<RadioButton>("NavUpdate");
             pages[navCores] = Find<FrameworkElement>("CoresPage");
             pages[navShort] = shortPane;
+            pages[navProcesses] = processPane = Find<FrameworkElement>("ProcessPane");
             pages[navSettings] = settingsPane;
             pages[navUpdate] = updatePane;
 
@@ -304,6 +314,7 @@ namespace ProcessLight
             BuildCores();
             BuildLaunchers();
             BuildShortChoices();
+            processes = new ProcessPage(this, watch, exe => ruled.FirstOrDefault(r => Same(r.Exe, exe)), icons.Of, OpenProgram);
             Wire();
             if (store.RecoveredFrom != null)
             {
@@ -414,6 +425,7 @@ namespace ProcessLight
                 nav.Checked += delegate { foreach (var p in pages) p.Value.Visibility = Show(p.Key == nav); };
             }
             navShort.Checked += delegate { SayShort(null, false); };
+            navProcesses.Checked += delegate { processes.Update(entries); Action measure = MeasureNow; if (measure != null) measure(); };
             navUpdate.Checked += delegate { if (!installingUpdate) SayUpdate("", false); };
             search.TextChanged += delegate { searchHint.Visibility = Show(search.Text.Length == 0); RefreshList(); };
             Find<RadioButton>("TabOpen").Checked += delegate { RefreshList(); };
@@ -491,6 +503,7 @@ namespace ProcessLight
             ShowLoads(engine.CoreLoad);
             RefreshList();
             if (shortPane.IsVisible) ShowShortThreads(); // le mode d'alimentation a pu changer sans que la valeur change
+            ShowProcesses();
             ShowReset();
             if (selected != null)
             {
@@ -513,7 +526,7 @@ namespace ProcessLight
             transferPane.Visibility = Show(rulesTab);
             showAll.Visibility = Show(!rulesTab); // sans effet sur les règles
 
-            List<Row> ruled = store.All().Select(r => MakeRow(Watch.EntryOf(r, entries), r)).ToList();
+            ruled = store.All().Select(r => MakeRow(Watch.EntryOf(r, entries), r)).ToList();
             exportRules.IsEnabled = ruled.Count > 0;
             // Le programme en échec n'est peut-être pas dans la liste affichée : un point le signale sur l'onglet, un autre depuis les autres pages.
             int failing = ruled.Count(r => r.Failing);
@@ -557,7 +570,7 @@ namespace ProcessLight
             {
                 loadingIcons = false;
                 if (t.IsFaulted) { watch.Journal.Add("la lecture des icônes", t.Exception.InnerException); return; }
-                if (t.Result) { RefreshList(); ShowIcon(); }
+                if (t.Result) { RefreshList(); ShowIcon(); ShowProcesses(); }
                 if (icons.Missing) LoadIcons(); // demandées pendant cette lecture
             })));
         }
@@ -1174,6 +1187,25 @@ namespace ProcessLight
             ShowShortThreads();
         }
 
+        // ---- Processus ----
+
+        /// <summary>Cette page est sous les yeux de l'utilisateur : sans ça, rien n'est mesuré.</summary>
+        public bool ShowsProcesses { get { return processPane.Visibility == Visibility.Visible && Window.WindowState != WindowState.Minimized; } }
+
+        private void ShowProcesses()
+        {
+            if (!ShowsProcesses) return;
+            processes.Update(entries);
+            if (icons.Missing) LoadIcons();
+        }
+
+        /// <summary>Montre ce programme dans la page « Cœurs », même s'il tourne en fond.</summary>
+        private void OpenProgram(string exe)
+        {
+            if (!entries.Any(e => Same(e.Exe, exe) && e.HasWindow)) showAll.IsChecked = true;
+            Reveal(exe, Find<RadioButton>("TabOpen"));
+        }
+
         // ---- Mise à jour ----
 
         public async void CheckUpdate()
@@ -1246,10 +1278,12 @@ namespace ProcessLight
         }
 
         /// <summary>Montre la règle de ce programme.</summary>
-        private void ShowRule(string exe)
+        private void ShowRule(string exe) { Reveal(exe, tabRules); }
+
+        private void Reveal(string exe, RadioButton tab)
         {
             navCores.IsChecked = true;
-            tabRules.IsChecked = true;
+            tab.IsChecked = true;
             search.Text = "";
             Select(exe);
             RefreshList();
@@ -1390,7 +1424,7 @@ namespace ProcessLight
         }
 
         /// <summary>Donne à ce texte une couleur de Theme.cs. Elle suivra un changement de mode.</summary>
-        private static void Tint(TextBlock text, string color) { text.SetResourceReference(TextBlock.ForegroundProperty, color); }
+        internal static void Tint(TextBlock text, string color) { text.SetResourceReference(TextBlock.ForegroundProperty, color); }
 
         /// <summary>Entoure le bouton du choix en cours.</summary>
         private static void Outline(Button button, bool active)
@@ -1400,8 +1434,8 @@ namespace ProcessLight
         }
 
         private static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
-        private static bool Contains(string text, string part) { return text.IndexOf(part, StringComparison.CurrentCultureIgnoreCase) >= 0; }
-        private static Visibility Show(bool visible) { return visible ? Visibility.Visible : Visibility.Collapsed; }
+        internal static bool Contains(string text, string part) { return text.IndexOf(part, StringComparison.CurrentCultureIgnoreCase) >= 0; }
+        internal static Visibility Show(bool visible) { return visible ? Visibility.Visible : Visibility.Collapsed; }
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);

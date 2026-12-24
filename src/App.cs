@@ -163,6 +163,8 @@ namespace ProcessLight
 
     public static class Program
     {
+        /// <summary>La page des processus est affichée : le même rythme que le gestionnaire des tâches.</summary>
+        private static readonly TimeSpan WhenMeasuring = TimeSpan.FromSeconds(1);
         private static readonly TimeSpan WhenVisible = TimeSpan.FromSeconds(1.5);
         private static readonly TimeSpan WhenHidden = TimeSpan.FromSeconds(3);
         /// <summary>Entre l'ouverture du launcher et celle du jeu : certains launchers se ferment aussitôt.</summary>
@@ -312,7 +314,8 @@ namespace ProcessLight
                 Action refresh = async delegate
                 {
                     if (updater.Due(window.IsVisible)) main.CheckUpdate();
-                    timer.Interval = watch.Engine.AwaitingGame ? WhenAwaiting : window.IsVisible ? WhenVisible : WhenHidden;
+                    watch.Usage.Wanted = window.IsVisible && main.ShowsProcesses;
+                    timer.Interval = watch.Usage.Wanted ? WhenMeasuring : watch.Engine.AwaitingGame ? WhenAwaiting : window.IsVisible ? WhenVisible : WhenHidden;
                     if (busy) return;
                     busy = true;
                     try
@@ -332,6 +335,7 @@ namespace ProcessLight
                 };
                 timer.Tick += delegate { refresh(); };
                 window.IsVisibleChanged += delegate { if (window.IsVisible) refresh(); };
+                main.MeasureNow += refresh;
                 timer.Start();
 
                 RegisteredWaitHandle waiting = ThreadPool.RegisterWaitForSingleObject(wake, delegate { app.Dispatcher.BeginInvoke(open); }, null, Timeout.Infinite, false);
