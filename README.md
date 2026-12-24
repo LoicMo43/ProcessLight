@@ -136,8 +136,10 @@ gh attestation verify ProcessLight.exe --repo LoicMo43/ProcessLight
 |---|---|---|---|---|
 | Lit son nom et sa charge dans la liste globale de Windows | oui | oui | oui | oui, sans l'afficher, sauf s'il a démarré un jeu réglé |
 | Demande à Windows dans quel dossier il est rangé, sans l'ouvrir | oui | oui | oui | non |
+| Lit l'icône de son fichier `.exe` sur le disque, pour la liste | oui | oui | jamais | jamais |
 | L'ouvre pour régler ses cœurs | seulement si tu lui donnes une règle | seulement si un de ses jeux a une règle | jamais | jamais |
 
+- L'icône d'un jeu est la petite image que Steam garde dans son propre dossier : aucun fichier du jeu n'est lu. Un jeu que Steam ne connaît pas sur ce PC garde la première lettre de son nom.
 - Aucun pilote, aucune injection, aucun overlay, rien de caché.
 - Sur internet, il lit seulement la dernière version publiée sur GitHub. Il n'envoie rien sur ton PC, tes jeux ou tes règles.
 - Dans Steam, ProcessLight ne modifie que les options de lancement des jeux qui ont une règle, et seulement quand Steam est fermé. Avant chaque modification, il copie le fichier dans `%APPDATA%\ProcessLight\sauvegarde-steam`.
@@ -237,7 +239,7 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 
 C'est sans risque, même si Steam est ouvert. Une appli ouverte retrouve les cœurs qu'elle avait avant la règle, même si ProcessLight a été relancé ou mis à jour depuis. S'il ne les connaît pas, il lui rend tous les cœurs.
 
-Les fichiers de la règle partent avec elle : la trace du dernier lancement, son raccourci sur le Bureau, l'emplacement du launcher et `ProcessLight.Verrou.exe` si aucune autre règle ne s'en sert, et ce qui était noté sur ses programmes. Ceux que les versions d'avant laissaient sont effacés aussi, à l'ouverture de ProcessLight.
+Les fichiers de la règle partent avec elle : la trace du dernier lancement, son raccourci sur le Bureau, l'icône gardée pour une appli, l'emplacement du launcher et `ProcessLight.Verrou.exe` si aucune autre règle ne s'en sert, et ce qui était noté sur ses programmes. Ceux que les versions d'avant laissaient sont effacés aussi, à l'ouverture de ProcessLight.
 
 - **Un jeu Steam garde son fichier de lancement jusqu'à la fermeture de Steam.** Steam l'appelle encore : l'effacer plus tôt empêcherait le jeu de démarrer. D'ici là, le jeu démarre avec tous ses cœurs.
 - Si tu as collé la ligne de ProcessLight à la main d'une façon qu'il ne reconnaît pas, ou dans un jeu ajouté à Steam à la main, il te demande de l'effacer, puis fait le reste.
@@ -267,6 +269,7 @@ Le script utilise le compilateur C# livré avec Windows (C# 5, .NET Framework 4.
 | `src\GameFolders.cs` | jeux reconnus à leur dossier |
 | `src\Affinity.cs` | seul endroit qui ouvre ou modifie un autre programme |
 | `src\Engine.cs` | lit les programmes ouverts et leur applique les règles |
+| `src\Icons.cs` | icônes de la liste, sans lire aucun fichier de jeu |
 | `src\Originals.cs` | cœurs d'origine, gardés sur le disque |
 | `src\Rules.cs` | sauvegarde et fichiers de lancement |
 | `src\verrou\Verrou.cs` | le verrou, petit programme à part, rangé dans `ProcessLight.exe` |

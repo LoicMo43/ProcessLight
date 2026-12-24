@@ -33,12 +33,16 @@ namespace ProcessLight
 
         private string title, sub, cpu, problem;
         private bool hasRule;
+        private ImageSource picture;
         public string Title { get { return title; } set { if (Set(ref title, value, "Title")) { Raise("Initial"); Raise("Spoken"); } } }
         public string Sub { get { return sub; } set { Set(ref sub, value, "Sub"); } }
         public string Cpu { get { return cpu; } set { Set(ref cpu, value, "Cpu"); } }
         public bool HasRule { get { return hasRule; } set { if (hasRule != value) { hasRule = value; Raise("HasRule"); } } }
         /// <summary>Le mot du verdict si la règle a un problème, sinon null.</summary>
         public string Problem { get { return problem; } set { if (Set(ref problem, value, "Problem")) { Raise("Failing"); Raise("Spoken"); } } }
+        /// <summary>Son icône, ou null : sa première lettre la remplace.</summary>
+        public ImageSource Picture { get { return picture; } set { if (picture != value) { picture = value; Raise("Picture"); Raise("HasPicture"); } } }
+        public bool HasPicture { get { return picture != null; } }
         public bool Failing { get { return problem != null; } }
         public string Initial { get { return string.IsNullOrEmpty(title) ? "?" : title.Substring(0, 1).ToUpper(); } }
         /// <summary>Ce que lit un lecteur d'écran.</summary>
@@ -101,6 +105,9 @@ namespace ProcessLight
             return found;
         }
 
+        private readonly Icons icons;
+        private bool loadingIcons;
+        private readonly Image dIcon;
         private readonly ListBox list;
         private readonly TextBox search, steamLine;
         private readonly TextBlock searchHint, listEmpty, dTitle, dExe, blockedText, coresCount, modeNote, launchWait, launcherText, launcherNote, lockNote, status, steamState;
@@ -168,6 +175,7 @@ namespace ProcessLight
             this.updater = updater;
             this.startup = startup;
             this.reset = reset;
+            icons = new Icons(engine.Steam, store);
 
             using (Stream xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
                 Window = (Window)XamlReader.Load(xaml);
@@ -183,6 +191,7 @@ namespace ProcessLight
             autoStart = Find<CheckBox>("AutoStart");
             emptyPane = Find<FrameworkElement>("EmptyPane");
             detailPane = Find<FrameworkElement>("DetailPane");
+            dIcon = Find<Image>("DIcon");
             dTitle = Find<TextBlock>("DTitle");
             dExe = Find<TextBlock>("DExe");
             modeBox = Find<FrameworkElement>("ModeBox");
@@ -523,6 +532,29 @@ namespace ProcessLight
                 listEmpty.Text = filter.Length > 0 ? "Aucun programme ne correspond à « " + filter + " »."
                                : rulesTab ? "Aucune règle pour l'instant. Choisis un programme dans « Ouverts » et enregistre ses cœurs, ou importe un fichier de règles."
                                : "Lecture des programmes ouverts…";
+            LoadIcons();
+        }
+
+        /// <summary>Lit les icônes qui manquent sans retenir la fenêtre, puis les montre.</summary>
+        private void LoadIcons()
+        {
+            if (loadingIcons || !icons.Pending) return;
+            loadingIcons = true;
+            Task.Run(() => icons.Load()).ContinueWith(t => Window.Dispatcher.BeginInvoke(new Action(delegate
+            {
+                loadingIcons = false;
+                if (t.IsFaulted) { watch.Journal.Add("la lecture des icônes", t.Exception.InnerException); return; }
+                if (t.Result) { RefreshList(); ShowIcon(); }
+                if (icons.Missing) LoadIcons(); // demandées pendant cette lecture
+            })));
+        }
+
+        private void ShowIcon()
+        {
+            if (current == null) return;
+            dIcon.Source = icons.Of(current);
+            dIcon.Visibility = Show(dIcon.Source != null);
+            if (icons.Missing) LoadIcons();
         }
 
         private Row MakeRow(ProgramEntry e, Rule rule)
@@ -531,6 +563,7 @@ namespace ProcessLight
             Proof proof = rule == null ? null : watch.ProofOf(rule, e);
             row.Problem = proof != null && proof.Verdict == Verdict.Problem ? proof.Word : null;
             row.Title = e.Title;
+            row.Picture = icons.Of(e);
             row.Sub = rule != null ? topology.Describe(rule.MaskValue) : e.Exe + (e.Count > 1 ? "  ×" + e.Count : "");
             row.Cpu = e.Count == 0 ? "Fermé" : e.Cpu >= 0.5 ? Math.Round(e.Cpu) + " %" : "";
             return row;
@@ -551,6 +584,7 @@ namespace ProcessLight
                 Row row = rows[i];
                 row.Entry = fresh.Entry;
                 row.Title = fresh.Title;
+                row.Picture = fresh.Picture;
                 row.Sub = fresh.Sub;
                 row.Cpu = fresh.Cpu;
                 row.HasRule = fresh.HasRule;
@@ -624,6 +658,7 @@ namespace ProcessLight
 
             ShowPane(detailPane);
             dTitle.Text = current.Title;
+            ShowIcon();
             string file = current.File ?? (rule == null ? null : rule.File); // plusieurs programmes portent ce nom : on dit lequel
             dExe.Text = current.Exe + (current.Count == 0 ? "  ·  Fermé" : current.Count > 1 ? "  ·  " + current.Count + " processus" : "") + (file == null ? "" : "  ·  " + Path.GetDirectoryName(file));
             dExe.ToolTip = file;

@@ -477,7 +477,7 @@ namespace ProcessLight
         public void RetryLaunchFiles() { lock (gate) foreach (string exe in launchErrors.Keys.ToList()) TryWriteLaunchFile(exe); }
 
         /// <summary>Nom de fichier sans caractère que l'invite de commandes interpréterait.</summary>
-        private static string SafeName(string exe)
+        internal static string SafeName(string exe)
         {
             string name = Catalog.BaseName(exe).ToLowerInvariant();
             var safe = new StringBuilder();

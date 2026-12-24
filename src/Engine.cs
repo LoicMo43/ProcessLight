@@ -27,6 +27,8 @@ namespace ProcessLight
         public bool Game;
         /// <summary>Où il se trouve, quand son nom ne suffit pas à le désigner (Catalog.IsVague) ; sinon null.</summary>
         public string File;
+        /// <summary>Fichier d'une appli ou d'un launcher ouvert, tel que Windows le nomme : sert seulement à montrer son icône. Toujours null pour un jeu.</summary>
+        public string Program;
         /// <summary>Résultat de la règle sur une appli ordinaire ouverte ; null si rien n'a été tenté.</summary>
         public ApplyResult? Applied;
         /// <summary>Appli ouverte par un launcher verrouillé : elle est tenue à ses cœurs.</summary>
@@ -321,6 +323,7 @@ namespace ProcessLight
                 e.Game |= c.Game;
                 e.Place = GamePlace.Common(e.Place, p.Place);
                 if (e.File == null && p.Path != null && c.Kind != Kind.Launcher && Catalog.IsVague(p.Name)) e.File = NtPath.ToDos(p.Path);
+                e.Program = e.Program ?? p.Path;
                 DateTime started = DateTime.FromFileTime(p.CreateTime);
                 if (e.Count == 0 || started < e.Started) e.Started = started;
                 e.Count++;
@@ -334,7 +337,11 @@ namespace ProcessLight
                     e.Cpu += Math.Max(0, p.CpuTime - before) * 100.0 / elapsed / Environment.ProcessorCount;
             }
             lastCpu = cpu;
-            foreach (ProgramEntry e in entries.Values) Name(e, steamApp);
+            foreach (ProgramEntry e in entries.Values)
+            {
+                Name(e, steamApp);
+                if (e.Game || e.Kind == Kind.Protected) e.Program = null;
+            }
             foreach (ProcInfo p in all.Where(p => Visible(p) && (p.Kind == Kind.Normal || p.Kind == Kind.Protected)))
             {
                 ProgramEntry e;

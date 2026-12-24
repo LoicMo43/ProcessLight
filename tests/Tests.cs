@@ -4508,6 +4508,117 @@ namespace ProcessLight.Tests
             ui.Window.Close();
         }
 
+        // ---- Icônes ----
+
+        /// <summary>L'image que Steam garde d'un jeu : ici, un carré d'une seule couleur.</summary>
+        private static string SteamPicture(string root, int id, Color color)
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(root, "appcache", "librarycache", id.ToString())).FullName, file = Path.Combine(folder, new string('a', 40) + ".jpg");
+            var pixels = new byte[32 * 32 * 4];
+            for (int i = 0; i < pixels.Length; i += 4) { pixels[i] = color.B; pixels[i + 1] = color.G; pixels[i + 2] = color.R; pixels[i + 3] = 255; }
+            var encoder = new JpegBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(32, 32, 96, 96, PixelFormats.Bgr32, null, pixels, 32 * 4)));
+            using (FileStream stream = File.Create(file)) encoder.Save(stream);
+            File.WriteAllText(Path.Combine(folder, "library_600x900.jpg"), "une autre image, qui n'est pas l'icône");
+            return file;
+        }
+
+        /// <summary>Un programme de Windows qui a une icône : les faux programmes des tests n'en ont pas.</summary>
+        private static string WithIcon(string name)
+        {
+            string file = Path.Combine(work, name);
+            File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), file, true);
+            return file;
+        }
+
+        private static void Test_icone_d_un_jeu_prise_chez_Steam_jamais_dans_son_fichier()
+        {
+            string root = Path.Combine(work, "steam-icones"), game = WithIcon("jeuicone.exe");
+            SteamPicture(root, 730, Colors.Red);
+            var icons = new Icons(new Steam(root), Store("icones-jeux"));
+            var cs2 = new ProgramEntry { Exe = "cs2.exe", Kind = Kind.Protected, Game = true, Program = home + "jeuicone.exe" }; // un chemin donné par erreur
+            var unknown = new ProgramEntry { Exe = "jeuicone.exe", Kind = Kind.Protected, Program = home + "jeuicone.exe" };
+            var ruled = new ProgramEntry { Exe = "jeuicone.exe", Game = true, Program = home + "jeuicone.exe" };
+            var antiCheat = new ProgramEntry { Exe = "BEService.exe", Program = home + "jeuicone.exe" };
+            foreach (ProgramEntry e in new[] { cs2, unknown, ruled, antiCheat }) Equal(null, icons.Of(e));
+            True(icons.Load(), "image de Steam lue");
+            Equal(32, icons.Of(cs2).PixelWidth); // 64 viendrait du fichier
+            foreach (ProgramEntry e in new[] { unknown, ruled, antiCheat }) Equal(null, icons.Of(e));
+            Equal(false, icons.Load());
+
+            // Le même fichier, pour une appli : c'est bien lui qui a une icône.
+            var app = new ProgramEntry { Exe = "jeuicone.exe", Program = home + "jeuicone.exe" };
+            Equal(null, icons.Of(app)); True(icons.Load(), "icône de l'appli lue"); Equal(64, icons.Of(app).PixelWidth);
+        }
+
+        private static void Test_chemin_d_un_jeu_jamais_donne_pour_son_icone()
+        {
+            RuleStore s = Store("icones-chemin");
+            s.Save(new Rule { Exe = "protegeicone.exe", Title = "Protégé", Protected = true, MaskValue = 3, Launcher = "riot" });
+            Fake("protegeicone.exe", "--dormir 20"); Fake("appliicone.exe", "--dormir 20");
+            List<ProgramEntry> open = new Engine(s, Topology.Detect()).Tick();
+            Equal(null, open.Single(e => e.Exe == "protegeicone.exe").Program);
+            Equal(home + "appliicone.exe", open.Single(e => e.Exe == "appliicone.exe").Program);
+        }
+
+        private static void Test_image_de_Steam_abimee_ou_absente_laisse_la_lettre()
+        {
+            string root = Path.Combine(work, "steam-icones-casse");
+            File.WriteAllText(SteamPicture(root, 730, Colors.Red), "pas une image");
+            var icons = new Icons(new Steam(root), Store("icones-casse"));
+            foreach (int id in new[] { 730, 731 }) Equal(null, icons.Of(new ProgramEntry { Exe = "jeu" + id + ".exe", Kind = Kind.Protected, AppId = id }));
+            Equal(false, icons.Load());
+            Equal(false, icons.Pending); // pas de nouvel essai à chaque passage
+            Equal(null, icons.Of(new ProgramEntry { Exe = "jeu730.exe", Kind = Kind.Protected, AppId = 730 })); Equal(false, icons.Pending);
+            var none = new Icons(new Steam(null), Store("icones-sans-steam"));
+            Equal(null, none.Of(new ProgramEntry { Exe = "cs2.exe", Kind = Kind.Protected })); Equal(false, none.Load());
+        }
+
+        private static void Test_icone_d_une_appli_reglee_gardee_puis_effacee_avec_sa_regle()
+        {
+            WithIcon("applidessin.exe");
+            RuleStore s = Store("icones-gardees");
+            string folder = Path.Combine(s.DataDirectory, "icones");
+            var open = new ProgramEntry { Exe = "applidessin.exe", Program = home + "applidessin.exe" };
+            var icons = new Icons(new Steam(null), s);
+            icons.Of(open); icons.Load();
+            True(icons.Of(open) != null, "montrée"); Equal(false, Directory.Exists(folder)); // sans règle, rien n'est gardé
+
+            s.Save(new Rule { Exe = "applidessin.exe", Title = "Dessin", MaskValue = 3 });
+            True(icons.Pending, "règle ajoutée"); icons.Load();
+            Equal("applidessin.png", string.Join(" ", Directory.GetFiles(folder).Select(Path.GetFileName)));
+
+            // ProcessLight relancé, appli fermée : son icône est toujours là.
+            var later = new Icons(new Steam(null), s);
+            var closed = new ProgramEntry { Exe = "applidessin.exe" };
+            Equal(null, later.Of(closed)); True(later.Load(), "relue"); Equal(64, later.Of(closed).PixelWidth);
+
+            s.Delete("applidessin.exe");
+            True(later.Pending, "règle supprimée"); later.Load();
+            Equal(false, Directory.Exists(folder)); Equal(false, later.Pending);
+        }
+
+        private static void Test_icone_visible_dans_la_liste_et_sur_la_page()
+        {
+            Topology t = X3D();
+            RuleStore s = new RuleStore(Path.Combine(work, "icones-ecran"), t);
+            string root = Path.Combine(work, "steam-icones-ecran");
+            SteamPicture(root, 730, Colors.Red);
+            var ui = Ui(Watching(s, new Engine(s, t, new Steam(root)), new SteamLink(s, s.DataDirectory, new Steam(root)), t), Short("icones-ecran", new FakePower()));
+            var programs = new List<ProgramEntry>
+            {
+                new ProgramEntry { Exe = "cs2.exe", Title = "Counter-Strike 2", Kind = Kind.Protected, Game = true, Locked = true, AppId = 730, Count = 1, HasWindow = true },
+                new ProgramEntry { Exe = "sansicone.exe", Title = "Sans icône", Count = 1, HasWindow = true }
+            };
+            ui.Update(programs); ui.Select("cs2.exe");
+            Func<string, Row> row = exe => Part<ListBox>(ui, "List").Items.Cast<Row>().Single(r => r.Exe == exe);
+            for (int i = 0; i < 100 && !row("cs2.exe").HasPicture; i++) { Thread.Sleep(50); ui.Window.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); }
+            True(row("cs2.exe").HasPicture, "icône dans la liste"); Equal(Visibility.Visible, Part<Image>(ui, "DIcon").Visibility);
+            Equal(false, row("sansicone.exe").HasPicture); Equal("S", row("sansicone.exe").Initial);
+            ui.Select("sansicone.exe"); Equal(Visibility.Collapsed, Part<Image>(ui, "DIcon").Visibility);
+            ui.Window.Close();
+        }
+
         // ---- Aperçu de l'interface ----
 
         private static void Preview(string folder)
