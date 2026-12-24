@@ -105,6 +105,9 @@ namespace ProcessLight
             return found;
         }
 
+        private readonly Theme theme;
+        private readonly RadioButton themeDark, themeLight;
+        private readonly TextBlock themeProblem;
         private readonly Icons icons;
         private bool loadingIcons;
         private readonly Image dIcon;
@@ -179,6 +182,9 @@ namespace ProcessLight
 
             using (Stream xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
                 Window = (Window)XamlReader.Load(xaml);
+            theme = new Theme(store.DataDirectory);
+            if (theme.Problem != null) watch.Journal.Add(theme.Problem);
+            theme.Paint(Window);
             using (Stream icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("processlight.ico"))
                 if (icon != null) Window.Icon = BitmapFrame.Create(icon, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
 
@@ -260,6 +266,10 @@ namespace ProcessLight
             journalPane = Find<FrameworkElement>("JournalPane");
             journalNote = Find<TextBlock>("JournalNote");
             autoStartProblem = Find<TextBlock>("AutoStartProblem");
+            themeDark = Find<RadioButton>("ThemeDark");
+            themeLight = Find<RadioButton>("ThemeLight");
+            themeProblem = Find<TextBlock>("ThemeProblem");
+            (theme.Light ? themeLight : themeDark).IsChecked = true;
             settingsPane = Find<FrameworkElement>("SettingsPane");
             settingsList = Find<FrameworkElement>("SettingsList");
             openReset = Find<Button>("OpenReset");
@@ -343,7 +353,8 @@ namespace ProcessLight
                     threads[bit] = toggle;
                     line.Children.Add(toggle);
                 }
-                var label = new TextBlock { Text = "Cœur " + i, FontSize = 12, Foreground = (Brush)Window.FindResource("Muted"), Margin = new Thickness(3, 0, 0, 3) };
+                var label = new TextBlock { Text = "Cœur " + i, FontSize = 12, Margin = new Thickness(3, 0, 0, 3) };
+                Tint(label, "Muted");
                 var box = new StackPanel { Margin = new Thickness(4, 4, 4, 6) };
                 box.Children.Add(label);
                 box.Children.Add(line);
@@ -396,7 +407,7 @@ namespace ProcessLight
 
         private void Wire()
         {
-            Window.SourceInitialized += delegate { DarkTitleBar(); };
+            Window.SourceInitialized += delegate { PaintTitleBar(); };
             foreach (var page in pages)
             {
                 RadioButton nav = page.Key;
@@ -416,6 +427,8 @@ namespace ProcessLight
             };
 
             OnToggled(autoStart, delegate { ShowAutoStart(autoStart.IsChecked == true); });
+            themeDark.Checked += delegate { ChooseTheme(false); };
+            themeLight.Checked += delegate { ChooseTheme(true); };
             Find<Button>("OpenJournal").Click += delegate { Guard(delegate { Process.Start(watch.Journal.File); }, SayJournal); };
             Find<Button>("JournalSeen").Click += delegate { watch.Journal.Clear(); SayJournal(null, false); ShowProblems(); };
 
@@ -682,8 +695,7 @@ namespace ProcessLight
             foreach (var p in presets)
             {
                 bool active = p.Value == pendingMask;
-                p.Key.BorderBrush = (Brush)Window.FindResource(active ? "Accent" : "Line");
-                p.Key.Foreground = (Brush)Window.FindResource(active ? "Accent" : "Text");
+                Outline(p.Key, active);
             }
             coresCount.Text = Topology.CountBits(pendingMask) + " threads sur " + Topology.CountBits(topology.All);
             modeNote.Text = pendingProtected
@@ -713,7 +725,7 @@ namespace ProcessLight
             delete.Visibility = Show(rule != null);
             if (statusOverride != null) return;
             status.Text = rule == null ? "Aucune règle enregistrée" : store.Outdated(rule) ? "Enregistre à nouveau pour réactiver la règle" : dirty ? "Modifications non enregistrées" : "Règle enregistrée";
-            status.Foreground = (Brush)Window.FindResource("Muted");
+            Tint(status, "Muted");
         }
 
         /// <summary>Le seul statut du programme : ce que la règle enregistrée demande, et ce qui a été constaté.</summary>
@@ -728,14 +740,12 @@ namespace ProcessLight
         /// <summary>Les lignes « Demandé » et « Constaté », communes aux programmes et aux threads courts.</summary>
         private sealed class ProofView
         {
-            private readonly Window window;
             private readonly Run wanted, preset, seen, how;
             private readonly Ellipse dot;
             private readonly TextBlock word, next;
 
             public ProofView(MainWindow ui, string prefix)
             {
-                window = ui.Window;
                 wanted = ui.Find<Run>(prefix + "Wanted");
                 preset = ui.Find<Run>(prefix + "Preset");
                 seen = ui.Find<Run>(prefix + "Seen");
@@ -752,7 +762,9 @@ namespace ProcessLight
                 seen.Text = proof.Seen;
                 how.Text = proof.How;
                 word.Text = proof.Word;
-                word.Foreground = dot.Fill = (Brush)window.FindResource(proof.Verdict == Verdict.Same ? "Good" : proof.Verdict == Verdict.Problem ? "Bad" : "Muted");
+                string color = proof.Verdict == Verdict.Same ? "Good" : proof.Verdict == Verdict.Problem ? "Bad" : "Muted";
+                Tint(word, color);
+                dot.SetResourceReference(Ellipse.FillProperty, color);
                 next.Text = proof.Next ?? "";
                 next.Visibility = MainWindow.Show(proof.Next != null);
             }
@@ -765,8 +777,7 @@ namespace ProcessLight
             foreach (var c in launcherChoices)
             {
                 bool active = c.Key == (string.IsNullOrEmpty(pendingLauncher) ? pendingFamily : OtherLauncher);
-                c.Value.BorderBrush = (Brush)Window.FindResource(active ? "Accent" : "Line");
-                c.Value.Foreground = (Brush)Window.FindResource(active ? "Accent" : "Text");
+                Outline(c.Value, active);
             }
             launcherChoices[OtherLauncher].Content = string.IsNullOrEmpty(pendingLauncher) ? "Autre…" : "Autre : " + name;
 
@@ -834,7 +845,7 @@ namespace ProcessLight
         {
             statusOverride = text;
             status.Text = text;
-            status.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Text");
+            Tint(status, bad ? "Bad" : "Text");
         }
 
         // ---- Actions ----
@@ -1072,13 +1083,13 @@ namespace ProcessLight
         {
             transferNote.Visibility = Show(text != null);
             transferNote.Text = text ?? "";
-            transferNote.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Text");
+            Tint(transferNote, bad ? "Bad" : "Text");
         }
 
         private void SayImport(string text, bool bad)
         {
             importStatus.Text = text;
-            importStatus.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Muted");
+            Tint(importStatus, bad ? "Bad" : "Muted");
         }
 
         private static string Count(int n, string one, string many) { return n + " " + (n < 2 ? one : many); }
@@ -1094,7 +1105,9 @@ namespace ProcessLight
                 ShortThreadPolicy policy = ShortThreads.Policies[i];
                 var text = new StackPanel();
                 text.Children.Add(new TextBlock { Text = policy.Name });
-                text.Children.Add(new TextBlock { Text = policy.Effect, FontSize = 13, Foreground = (Brush)Window.FindResource("Muted"), TextWrapping = TextWrapping.Wrap });
+                var effect = new TextBlock { Text = policy.Effect, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+                Tint(effect, "Muted");
+                text.Children.Add(effect);
                 var choice = new RadioButton { Content = text, Tag = (i + 1).ToString(), GroupName = "short", Style = (Style)Window.FindResource("Choice") };
                 AutomationProperties.SetName(choice, (i + 1) + ", " + policy.Name + ". " + policy.Effect);
                 choice.Checked += delegate { if (!filling) { shortPicked = value == (shortThreads.Asked ?? shortThreads.InForce) ? (int?)null : value; SayShort(null, false); } };
@@ -1149,7 +1162,7 @@ namespace ProcessLight
                              : !usable || shortThreads.FileRefusal != null ? ""
                              : dirty ? "Choix non appliqué"
                              : original != null ? "Valeur d'origine : " + original.Text : "ProcessLight n'a rien changé";
-            shortStatus.Foreground = (Brush)Window.FindResource("Muted");
+            Tint(shortStatus, "Muted");
         }
 
         /// <summary>Réponse à un clic, ou null pour revenir à l'état courant.</summary>
@@ -1157,7 +1170,7 @@ namespace ProcessLight
         {
             shortMessage = text;
             shortStatus.Text = text ?? "";
-            shortStatus.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Text");
+            Tint(shortStatus, bad ? "Bad" : "Text");
             ShowShortThreads();
         }
 
@@ -1220,7 +1233,7 @@ namespace ProcessLight
         private void SayUpdate(string text, bool bad)
         {
             updateStatus.Text = text;
-            updateStatus.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Text");
+            Tint(updateStatus, bad ? "Bad" : "Text");
         }
 
         // ---- Réglages ----
@@ -1271,6 +1284,16 @@ namespace ProcessLight
             SetChecked(autoStart, on); // ce que Windows a vraiment retenu
             autoStartProblem.Text = "Windows refuse : " + problem;
             autoStartProblem.Visibility = Show(problem != null);
+        }
+
+        /// <summary>Change les couleurs tout de suite. Si le disque refuse de noter ce choix, elles changent quand même, et la raison est affichée.</summary>
+        private void ChooseTheme(bool light)
+        {
+            string problem = Try("l'enregistrement de l'apparence", delegate { theme.Light = light; });
+            theme.Paint(Window);
+            PaintTitleBar();
+            themeProblem.Text = "Ce choix ne sera pas gardé à la fermeture : " + problem;
+            themeProblem.Visibility = Show(problem != null);
         }
 
         // ---- Tout remettre comme avant ----
@@ -1349,13 +1372,13 @@ namespace ProcessLight
         private void SayReset(string text, bool bad)
         {
             resetStatus.Text = text;
-            resetStatus.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Text");
+            Tint(resetStatus, bad ? "Bad" : "Text");
         }
 
         private void SayExport(string text, bool bad)
         {
             resetExportNote.Text = text;
-            resetExportNote.Foreground = (Brush)Window.FindResource(bad ? "Bad" : "Muted");
+            Tint(resetExportNote, bad ? "Bad" : "Muted");
         }
 
         // ---- Divers ----
@@ -1366,6 +1389,16 @@ namespace ProcessLight
             foreach (FrameworkElement p in new[] { emptyPane, detailPane, importPane }) p.Visibility = Show(p == pane);
         }
 
+        /// <summary>Donne à ce texte une couleur de Theme.cs. Elle suivra un changement de mode.</summary>
+        private static void Tint(TextBlock text, string color) { text.SetResourceReference(TextBlock.ForegroundProperty, color); }
+
+        /// <summary>Entoure le bouton du choix en cours.</summary>
+        private static void Outline(Button button, bool active)
+        {
+            button.SetResourceReference(Control.BorderBrushProperty, active ? "AccentText" : "Line");
+            button.SetResourceReference(Control.ForegroundProperty, active ? "AccentText" : "Text");
+        }
+
         private static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
         private static bool Contains(string text, string part) { return text.IndexOf(part, StringComparison.CurrentCultureIgnoreCase) >= 0; }
         private static Visibility Show(bool visible) { return visible ? Visibility.Visible : Visibility.Collapsed; }
@@ -1373,10 +1406,12 @@ namespace ProcessLight
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
-        private void DarkTitleBar()
+        /// <summary>Barre de titre sombre ou claire, comme le reste. Sans fenêtre encore créée, elle le sera à son ouverture.</summary>
+        private void PaintTitleBar()
         {
-            int on = 1;
-            DwmSetWindowAttribute(new WindowInteropHelper(Window).Handle, 20, ref on, 4);
+            IntPtr handle = new WindowInteropHelper(Window).Handle;
+            int dark = theme.Light ? 0 : 1;
+            if (handle != IntPtr.Zero) DwmSetWindowAttribute(handle, 20, ref dark, 4);
         }
     }
 }

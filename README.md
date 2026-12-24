@@ -10,7 +10,7 @@ La barre de gauche sépare ce qui vaut pour un programme de ce qui vaut pour tou
 
 - **Cœurs, par programme :** la liste des programmes et leurs règles.
 - **Threads courts, tout le PC :** un seul réglage de Windows, pour tous les programmes.
-- **Réglages :** démarrage avec Windows, version de ProcessLight et retour en arrière.
+- **Réglages :** démarrage avec Windows, mode sombre ou clair, version de ProcessLight et retour en arrière.
 
 Un point rouge apparaît là où quelque chose ne marche pas. Tu peux passer d'une page à l'autre sans perdre le programme choisi ni un choix pas encore enregistré.
 
@@ -288,6 +288,7 @@ Le script utilise le compilateur C# livré avec Windows (C# 5, .NET Framework 4.
 | `src\Updater.cs` | mises à jour, seul endroit qui va sur internet |
 | `src\Disk.cs` | lit et écrit les petits fichiers, jamais à moitié |
 | `src\Tray.cs` | icône près de l'horloge et notifications |
+| `src\Theme.cs` | couleurs du mode sombre et du mode clair, et choix gardé |
 | `src\MainWindow.*`, `src\App.cs` | interface, démarrage |
 
 Pour les essais, sans toucher aux vrais réglages : `--donnees <dossier>` range tout ailleurs (règles, cœurs d'origine, journal), `--steam <dossier>` règle un faux dossier Steam sans jamais regarder le vrai, `--fond` démarre sans fenêtre et `--maj <adresse>` cherche les mises à jour ailleurs que sur GitHub. Le réglage des threads courts, lui, est toujours celui du PC.
@@ -297,6 +298,7 @@ Pour voir tous les écrans sans ouvrir ProcessLight :
 ```powershell
 .\build.ps1 -SansLivrer
 .\obj\ProcessLightTests.exe --apercu .\obj\ecrans
+.\obj\ProcessLightTests.exe --apercu .\obj\ecrans-clairs clair
 ```
 
 **Publier une version**, avec git et GitHub CLI (`gh`) installés et connectés :

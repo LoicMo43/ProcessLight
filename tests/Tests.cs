@@ -62,7 +62,7 @@ namespace ProcessLight.Tests
             home = NtPath.Of(work);
             try
             {
-                if (args.Length >= 2 && args[0] == "--apercu") { Preview(args[1]); return 0; }
+                if (args.Length >= 2 && args[0] == "--apercu") { Preview(args[1], args.Length > 2 && args[2] == "clair"); return 0; }
                 foreach (MethodInfo test in typeof(TestProgram).GetMethods(BindingFlags.NonPublic | BindingFlags.Static).Where(m => m.Name.StartsWith("Test_") && (args.Length < 2 || args[0] != "--seul" || Regex.IsMatch(m.Name, args[1]))))
                 {
                     try { test.Invoke(null, null); passed++; Console.WriteLine("ok     " + test.Name.Substring(5).Replace('_', ' ')); }
@@ -4508,6 +4508,95 @@ namespace ProcessLight.Tests
             ui.Window.Close();
         }
 
+        // ---- Mode sombre et mode clair ----
+
+        private static Color ColorOf(Brush brush) { return ((SolidColorBrush)brush).Color; }
+
+        private static MainWindow ThemeUi(string id)
+        {
+            Topology t = X3D();
+            RuleStore s = Store(id, t);
+            return Ui(Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, null, () => false, x => false), t), Short(id, new FakePower()));
+        }
+
+        private static void Test_mode_clair_applique_tout_de_suite_et_garde()
+        {
+            string file = Path.Combine(Store("apparence").DataDirectory, "apparence.json");
+            Dictionary<string, Color> dark = Theme.Colors(false), light = Theme.Colors(true);
+            Store("apparence", X3D()).Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 1, AppId = 730 });
+            MainWindow ui = ThemeUi("apparence");
+            ui.Update(new List<ProgramEntry> { new ProgramEntry { Exe = "cs2.exe", Title = "Counter-Strike 2", Kind = Kind.Protected, Locked = true, AppId = 730, Count = 1 } });
+            ui.Select("cs2.exe");
+            ui.OpenShortThreads();
+            Func<MainWindow, string> shown = w => ColorOf(w.Window.Background) + " " + ColorOf(Part<TextBlock>(w, "DTitle").Foreground) + " " + ColorOf(Part<TextBlock>(w, "Status").Foreground) + " " + ColorOf(Part<TextBlock>(w, "ShortWord").Foreground);
+            Func<Dictionary<string, Color>, string> expected = c => c["Back"] + " " + c["Text"] + " " + c["Muted"] + " " + c["Muted"];
+            Equal(expected(dark), shown(ui)); Equal(true, Part<RadioButton>(ui, "ThemeDark").IsChecked == true);
+            Equal(false, File.Exists(file)); // rien d'écrit tant que rien n'est choisi
+
+            // Tout change d'un coup, y compris les couleurs posées par le code.
+            Part<RadioButton>(ui, "ThemeLight").IsChecked = true;
+            Equal(expected(light), shown(ui)); Equal(Visibility.Collapsed, Part<TextBlock>(ui, "ThemeProblem").Visibility);
+            ui.Window.Close();
+
+            // Gardé à la réouverture, dans un sens comme dans l'autre.
+            ui = ThemeUi("apparence");
+            Equal(expected(light).Split(' ')[0], ColorOf(ui.Window.Background).ToString()); Equal(true, Part<RadioButton>(ui, "ThemeLight").IsChecked == true);
+            Part<RadioButton>(ui, "ThemeDark").IsChecked = true;
+            ui.Window.Close();
+            ui = ThemeUi("apparence");
+            Equal(dark["Back"], ColorOf(ui.Window.Background));
+
+            // Le disque refuse : les couleurs changent, et la page dit que ce choix sera perdu.
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None)) Part<RadioButton>(ui, "ThemeLight").IsChecked = true;
+            Equal(light["Back"], ColorOf(ui.Window.Background)); Equal(Visibility.Visible, Part<TextBlock>(ui, "ThemeProblem").Visibility);
+            Equal(false, new Theme(Path.GetDirectoryName(file)).Light);
+            Part<RadioButton>(ui, "ThemeDark").IsChecked = true;
+            Equal(Visibility.Collapsed, Part<TextBlock>(ui, "ThemeProblem").Visibility);
+            ui.Window.Close();
+        }
+
+        private static void Test_choix_du_mode_illisible_signale_et_mis_de_cote()
+        {
+            string folder = Store("apparence-abimee").DataDirectory, file = Path.Combine(folder, "apparence.json");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(file, "{\"Light\":tr");
+            MainWindow ui = ThemeUi("apparence-abimee");
+            Equal(Theme.Colors(false)["Back"], ColorOf(ui.Window.Background));
+            Equal(Visibility.Visible, Part<FrameworkElement>(ui, "ProblemCard").Visibility);
+            Equal(1, Directory.GetFiles(folder, "apparence.json.*.illisible").Length);
+            ui.Window.Close();
+            File.WriteAllText(file, "{\"Light\":true}");
+            Deny(file, true);
+            var refused = new Theme(folder);
+            Equal(false, refused.Light); True(refused.Problem != null, "raison donnée");
+            Deny(file, false);
+            Equal(true, new Theme(folder).Light);
+        }
+
+        private static void Test_couleurs_toutes_definies_et_textes_lisibles_dans_les_deux_modes()
+        {
+            string xaml;
+            using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))) xaml = reader.ReadToEnd();
+            List<string> used = Regex.Matches(xaml, @"\{DynamicResource (\w+)\}").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
+            Equal("", string.Join(" ", used.Except(Theme.Colors(false).Keys))); // un nom mal écrit ne donnerait aucune erreur, juste un élément sans couleur
+            Equal("", string.Join(" ", Regex.Matches(xaml, "\"#[0-9A-Fa-f]{3,8}\"").Cast<Match>().Select(m => m.Value))); // une couleur fixe ne suivrait pas le mode
+
+            Func<byte, double> linear = v => v / 255.0 <= 0.03928 ? v / 255.0 / 12.92 : Math.Pow((v / 255.0 + 0.055) / 1.055, 2.4);
+            Func<Color, double> luminance = c => 0.2126 * linear(c.R) + 0.7152 * linear(c.G) + 0.0722 * linear(c.B);
+            var pairs = new Dictionary<string, string>
+            {
+                { "Text", "Back Panel Card Field Hover Selected Raised" }, { "Muted", "Back Panel Card Field Hover Selected" }, { "Good", "Card" },
+                { "Bad", "Back Panel Card Hover Selected" }, { "AccentText", "Panel Card Hover Selected" }, { "OnAccent", "Accent" }
+            };
+            foreach (bool light in new[] { false, true })
+                foreach (KeyValuePair<string, string> pair in pairs)
+                    foreach (string back in pair.Value.Split(' '))
+                    {
+                        double a = luminance(Theme.Colors(light)[pair.Key]), b = luminance(Theme.Colors(light)[back]), contrast = (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+                        True(contrast >= 4.5, pair.Key + " lisible sur " + back + (light ? " en clair" : " en sombre") + ", contraste " + contrast.ToString("0.0")); // seuil WCAG AA
+                    }
+        }
+
         // ---- Icônes ----
 
         /// <summary>L'image que Steam garde d'un jeu : ici, un carré d'une seule couleur.</summary>
@@ -4621,7 +4710,7 @@ namespace ProcessLight.Tests
 
         // ---- Aperçu de l'interface ----
 
-        private static void Preview(string folder)
+        private static void Preview(string folder, bool light)
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext()); // comme dans l'appli, où la boucle de messages s'en charge
             Directory.CreateDirectory(folder);
@@ -4651,6 +4740,7 @@ namespace ProcessLight.Tests
             Manifest(library, 4242, "Jeu d'essai 2026", "Jeu d'essai");
             Watch watch = Watching(store, new Engine(store, t, new Steam(library)), link, t);
             var ui = Ui(watch, shortThreads, updater);
+            Part<RadioButton>(ui, light ? "ThemeLight" : "ThemeDark").IsChecked = true;
             TrayPicture(Path.Combine(folder, "12-icone.png"));
             ui.Window.WindowStartupLocation = WindowStartupLocation.Manual;
             ui.Window.Left = -4000; ui.Window.ShowInTaskbar = false; ui.Window.ShowActivated = false;
@@ -4785,16 +4875,17 @@ namespace ProcessLight.Tests
             ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "13-tout-remettre-termine-petite-fenetre");
             ui.Window.Close();
             hub.Dispose();
-            PreviewWithoutSmt(folder, t);
+            PreviewWithoutSmt(folder, t, light);
         }
 
         /// <summary>SMT coupé dans le BIOS : la règle verrouillée de Tarkov, faite pour 16 threads, sur 8.</summary>
-        private static void PreviewWithoutSmt(string folder, Topology before)
+        private static void PreviewWithoutSmt(string folder, Topology before, bool light)
         {
             var after = new Topology(Enumerable.Range(0, 8).Select(i => 1UL << i));
             Store("apercu-8", before).Save(new Rule { Exe = "EscapeFromTarkov.exe", Title = "Escape from Tarkov", Protected = true, MaskValue = before.WithoutCore0, Launcher = "bsg", CoreLock = true });
             RuleStore store = Store("apercu-8", after);
             var ui = Ui(Watching(store, new Engine(store, after), new SteamLink(store, store.DataDirectory, FakeSteam("steam-apercu-8", Config), () => true, id => true), after), Short("apercu-8", new FakePower()));
+            Part<RadioButton>(ui, light ? "ThemeLight" : "ThemeDark").IsChecked = true;
             ui.Window.WindowStartupLocation = WindowStartupLocation.Manual;
             ui.Window.Left = -4000; ui.Window.ShowInTaskbar = false; ui.Window.ShowActivated = false; ui.Window.Height = 1000;
             ui.Window.Show();
