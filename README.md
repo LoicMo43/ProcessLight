@@ -134,7 +134,7 @@ Dans **Cœurs**, onglet **Règles**, **Exporter…** enregistre toutes tes règl
 
 Quand une nouvelle version est publiée, **Mise à jour disponible** apparaît en bas à gauche, et dans le menu de l'icône près de l'horloge. Clique dessus pour lire ce qui change, puis sur **Installer et redémarrer**. Tes règles restent en place, et un jeu déjà lancé garde ses cœurs.
 
-- ProcessLight cherche au démarrage, puis toutes les 10 minutes si sa fenêtre est ouverte, toutes les 6 heures sinon. **Chercher une mise à jour**, dans **Réglages**, cherche tout de suite.
+- ProcessLight cherche au démarrage, puis toutes les 10 minutes si sa fenêtre est affichée, toutes les 6 heures si elle est réduite ou fermée. **Chercher une mise à jour**, dans **Réglages**, cherche tout de suite.
 - Rien n'est téléchargé avant que tu cliques sur **Installer et redémarrer**.
 - Il refuse un fichier dont l'empreinte n'est pas celle annoncée par GitHub, ou qui n'est pas la version annoncée. L'ancienne version reste alors en place.
 - Si Windows refuse d'ouvrir la nouvelle version, l'ancienne reprend sa place toute seule.

@@ -140,6 +140,6 @@ namespace ProcessLight
             c.Engine = top.First.Name;
         }
 
-        private static string Id(ProcInfo p) { return Originals.Id(p.Pid, p.CreateTime); }
+        private static string Id(ProcInfo p) { return p.Id; }
     }
 }

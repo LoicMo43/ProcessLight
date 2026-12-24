@@ -69,12 +69,12 @@ namespace ProcessLight
         public bool Any { get { return notes.Count > 0; } }
         public List<string> Programs { get { return notes.Values.Select(n => n.Exe).Distinct(StringComparer.OrdinalIgnoreCase).ToList(); } }
 
-        public Note Of(ProcInfo p) { Note note; return notes.TryGetValue(Id(p.Pid, p.CreateTime), out note) ? note : null; }
+        public Note Of(ProcInfo p) { Note note; return notes.TryGetValue(p.Id, out note) ? note : null; }
 
         /// <param name="original">0 si on ne peut pas les connaître.</param>
         public void Add(ProcInfo p, ulong original, ulong applied)
         {
-            notes[Id(p.Pid, p.CreateTime)] = new Note { Pid = p.Pid, Created = p.CreateTime, Exe = p.Name, Original = Topology.Hex(original), Applied = Topology.Hex(applied) };
+            notes[p.Id] = new Note { Pid = p.Pid, Created = p.CreateTime, Exe = p.Name, Original = Topology.Hex(original), Applied = Topology.Hex(applied) };
             changed = true;
         }
 
@@ -94,7 +94,7 @@ namespace ProcessLight
             changed = true;
         }
 
-        public void Remove(ProcInfo p) { changed |= notes.Remove(Id(p.Pid, p.CreateTime)); }
+        public void Remove(ProcInfo p) { changed |= notes.Remove(p.Id); }
 
         /// <summary>Une règle vient d'être supprimée : le fichier ne doit plus parler de ses programmes déjà fermés, que Keep vient d'oublier.</summary>
         public void Rewrite()
@@ -107,7 +107,7 @@ namespace ProcessLight
         public void Keep(IEnumerable<ProcInfo> open)
         {
             if (notes.Count == 0) return;
-            var alive = new HashSet<string>(open.Select(p => Id(p.Pid, p.CreateTime)));
+            var alive = new HashSet<string>(open.Select(p => p.Id));
             foreach (string gone in notes.Keys.Where(k => !alive.Contains(k)).ToList()) notes.Remove(gone);
             changed |= notes.Count == 0;
         }

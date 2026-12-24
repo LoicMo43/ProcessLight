@@ -59,6 +59,14 @@ namespace ProcessLight
         /// <summary>Pourquoi le choix précédent n'a pas pu être relu, ou null. Le mode sombre le remplace.</summary>
         public string Problem { get; private set; }
 
+        /// <summary>Relit le choix précédent. Si c'est impossible, le journal le dit.</summary>
+        public static Theme Load(string dataDir, Journal journal)
+        {
+            var theme = new Theme(dataDir);
+            if (theme.Problem != null) journal.Add(theme.Problem);
+            return theme;
+        }
+
         public Theme(string dataDir)
         {
             file = Path.Combine(dataDir, "apparence.json");

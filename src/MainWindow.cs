@@ -152,9 +152,7 @@ namespace ProcessLight
         private readonly FrameworkElement updatePane;
         private readonly TextBlock versionName, versionState, updateVersions, updateNotes, updateStatus;
         private readonly Button checkUpdate, installUpdate;
-        private bool checkingUpdate, installingUpdate;
-        /// <summary>Erreur imprévue pendant la dernière recherche, ou null.</summary>
-        private string checkProblem;
+        private bool installingUpdate;
         /// <summary>La nouvelle version est en place : il reste à fermer celle-ci.</summary>
         public event Action UpdateInstalled;
 
@@ -174,7 +172,8 @@ namespace ProcessLight
         /// <summary>L'utilisateur ferme ProcessLight pour de bon.</summary>
         public event Action Quit;
 
-        public MainWindow(Watch watch, ShortThreads shortThreads, Hotkeys hotkeys, Updater updater, AutoStart startup, Reset reset)
+        /// <param name="theme">Null : relu sur le disque.</param>
+        public MainWindow(Watch watch, ShortThreads shortThreads, Hotkeys hotkeys, Updater updater, AutoStart startup, Reset reset, Theme theme = null)
         {
             this.watch = watch;
             store = watch.Store;
@@ -190,9 +189,8 @@ namespace ProcessLight
 
             using (Stream xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
                 Window = (Window)XamlReader.Load(xaml);
-            theme = new Theme(store.DataDirectory);
-            if (theme.Problem != null) watch.Journal.Add(theme.Problem);
-            theme.Paint(Window);
+            this.theme = theme ?? Theme.Load(store.DataDirectory, watch.Journal);
+            this.theme.Paint(Window);
             using (Stream icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("processlight.ico"))
                 if (icon != null) Window.Icon = BitmapFrame.Create(icon, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
 
@@ -277,7 +275,7 @@ namespace ProcessLight
             themeDark = Find<RadioButton>("ThemeDark");
             themeLight = Find<RadioButton>("ThemeLight");
             themeProblem = Find<TextBlock>("ThemeProblem");
-            (theme.Light ? themeLight : themeDark).IsChecked = true;
+            (this.theme.Light ? themeLight : themeDark).IsChecked = true;
             settingsPane = Find<FrameworkElement>("SettingsPane");
             settingsList = Find<FrameworkElement>("SettingsList");
             openReset = Find<Button>("OpenReset");
@@ -483,6 +481,7 @@ namespace ProcessLight
             hotkeys.Used += delegate { shortPicked = null; SayShort(null, false); };
 
             checkUpdate.Click += delegate { CheckUpdate(); };
+            updater.Changed += ShowUpdate;
             installUpdate.Click += delegate { InstallUpdate(); };
 
             openReset.Click += delegate { OpenReset(); };
@@ -1012,17 +1011,7 @@ namespace ProcessLight
             if (problem != null) say("Impossible : " + problem, true);
         }
 
-        /// <summary>Exécute l'action. Une erreur se dit là où l'utilisateur a cliqué ; si rien ne l'avait prévue, elle va aussi au journal.</summary>
-        /// <returns>La raison de l'échec, ou null.</returns>
-        private string Try(string during, Action action)
-        {
-            try { action(); return null; }
-            catch (Exception e)
-            {
-                if (!(Disk.Refused(e) || e is ExternalException || e is ArgumentException || e is FormatException)) watch.Journal.Add(during, e);
-                return e.Message;
-            }
-        }
+        private string Try(string during, Action action) { return watch.Journal.Try(during, action); }
 
         /// <summary>Comme Try, sans bloquer la fenêtre.</summary>
         private Task<string> TryLater(string during, Action action) { return Task.Run(() => Try(during, action)); }
@@ -1208,14 +1197,9 @@ namespace ProcessLight
 
         // ---- Mise à jour ----
 
-        public async void CheckUpdate()
+        public void CheckUpdate()
         {
-            if (checkingUpdate || installingUpdate) return;
-            checkingUpdate = true;
-            ShowUpdate();
-            checkProblem = await TryLater("la recherche de mise à jour", updater.Check);
-            checkingUpdate = false;
-            ShowUpdate();
+            if (!installingUpdate) updater.Search(watch.Journal);
         }
 
         public void OpenUpdate()
@@ -1228,10 +1212,10 @@ namespace ProcessLight
             Release release = updater.Available;
             navUpdate.Visibility = Show(release != null);
             checkUpdate.Visibility = Show(updater.Enabled);
-            checkUpdate.IsEnabled = !checkingUpdate && !installingUpdate;
+            checkUpdate.IsEnabled = !updater.Searching && !installingUpdate;
             versionName.Text = "Version " + updater.Current;
             versionState.Visibility = Show(updater.Enabled);
-            versionState.Text = checkingUpdate ? "Recherche…" : checkProblem ?? updater.LastError ?? (release != null ? "Version " + release.Name + " disponible" : "À jour");
+            versionState.Text = updater.Searching ? "Recherche…" : updater.Problem ?? updater.LastError ?? (release != null ? "Version " + release.Name + " disponible" : "À jour");
             if (release == null)
             {
                 if (navUpdate.IsChecked == true) navSettings.IsChecked = true; // version retirée entre-temps

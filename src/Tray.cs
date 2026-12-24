@@ -6,7 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Windows.Media.Imaging;
 using Forms = System.Windows.Forms;
 
 namespace ProcessLight
@@ -95,20 +94,19 @@ namespace ProcessLight
         /// <summary>L'icône de ProcessLight, avec un point rouge s'il y a un problème.</summary>
         public static Icon Draw(int size, bool dot)
         {
-            // Icon.ToBitmap lit mal une icône faite d'images PNG, comme la nôtre : on passe par le décodeur de WPF.
-            using (Stream ico = Assembly.GetExecutingAssembly().GetManifestResourceStream("processlight.ico"))
-            using (var png = new MemoryStream())
+            // Icon.ToBitmap lit mal une icône faite d'images PNG, comme la nôtre : on prend l'image elle-même dans le fichier.
+            byte[] ico;
+            using (Stream file = Assembly.GetExecutingAssembly().GetManifestResourceStream("processlight.ico"))
+            using (var reader = new BinaryReader(file)) ico = reader.ReadBytes((int)file.Length);
+            // Sommaire du fichier : 16 octets par image, dont le côté (0 pour 256), puis la longueur et le début.
+            int nearest = Enumerable.Range(0, BitConverter.ToUInt16(ico, 4)).Select(i => 6 + 16 * i).OrderBy(at => Math.Abs((ico[at] == 0 ? 256 : ico[at]) - size)).First();
+            using (var png = new MemoryStream(ico, BitConverter.ToInt32(ico, nearest + 12), BitConverter.ToInt32(ico, nearest + 8)))
+            using (var picture = new Bitmap(png))
             {
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapDecoder.Create(ico, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.OrderBy(f => Math.Abs(f.PixelWidth - size)).First());
-                encoder.Save(png);
-                using (var picture = new Bitmap(png))
-                {
-                    if (dot) DrawDot(picture);
-                    IntPtr handle = picture.GetHicon();
-                    try { using (Icon borrowed = Icon.FromHandle(handle)) return (Icon)borrowed.Clone(); } // la copie est à nous, pas l'original
-                    finally { DestroyIcon(handle); }
-                }
+                if (dot) DrawDot(picture);
+                IntPtr handle = picture.GetHicon();
+                try { using (Icon borrowed = Icon.FromHandle(handle)) return (Icon)borrowed.Clone(); } // la copie est à nous, pas l'original
+                finally { DestroyIcon(handle); }
             }
         }
 

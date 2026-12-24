@@ -36,6 +36,14 @@ namespace ProcessLight
         public string GpuHeat { get; set; }
         /// <summary>Ce que lit un lecteur d'écran.</summary>
         public string Spoken { get; set; }
+
+        /// <summary>Rien ne change à l'écran. Initial, HasPicture et Spoken se déduisent du reste.</summary>
+        public bool Same(ProcessLine other)
+        {
+            return other != null && Exe == other.Exe && Title == other.Title && Picture == other.Picture && Rule == other.Rule && Failing == other.Failing
+                && Cpu == other.Cpu && Memory == other.Memory && Transfer == other.Transfer && Gpu == other.Gpu && Engine == other.Engine
+                && CpuHeat == other.CpuHeat && MemoryHeat == other.MemoryHeat && TransferHeat == other.TransferHeat && GpuHeat == other.GpuHeat;
+        }
     }
 
     /// <summary>Une ligne du tableau : un programme, ou un de ses processus quand il est déplié.</summary>
@@ -50,7 +58,8 @@ namespace ProcessLight
 
         private ProcessLine line;
         private bool expandable, expanded;
-        public ProcessLine Line { get { return line; } set { line = value; Raise("Line"); } }
+        /// <summary>La plupart des programmes ne font rien d'une mesure à l'autre : leur ligne n'est alors pas redessinée.</summary>
+        public ProcessLine Line { get { return line; } set { if (value.Same(line)) return; line = value; Raise("Line"); } }
         public bool Expandable { get { return expandable; } set { if (expandable != value) { expandable = value; Raise("Expandable"); } } }
         public bool Expanded { get { return expanded; } set { if (expanded != value) { expanded = value; Raise("Expanded"); } } }
 
@@ -300,7 +309,7 @@ namespace ProcessLight
         }
 
         /// <summary>Combien de ces seuils sont atteints.</summary>
-        private static string Heat(double? value, params double[] steps) { return steps.Count(s => value >= s).ToString(); }
+        private static string Heat(double? value, double one, double two, double three, double four) { return value >= four ? "4" : value >= three ? "3" : value >= two ? "2" : value >= one ? "1" : "0"; }
 
         /// <summary>« 0 % » et non « 0,0 % » : ce qui ne fait rien se repère d'un coup d'œil.</summary>
         private static string Percent(double? value, int digits)

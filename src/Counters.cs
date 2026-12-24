@@ -43,9 +43,16 @@ namespace ProcessLight
         [DllImport("gdi32.dll")] private static extern int D3DKMTQueryAdapterInfo(ref AdapterQuestion question);
         [DllImport("gdi32.dll")] private static extern int D3DKMTCloseAdapter(ref uint handle);
 
-        private static readonly Regex GpuName = new Regex(@"^pid_(\d+)_luid_(0x[0-9A-F]+_0x[0-9A-F]+)_phys_\d+_eng_(\d+)_engtype_(.*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex GpuName = new Regex(@"^pid_(\d+)_luid_(0x[0-9A-F]+_0x[0-9A-F]+)_phys_\d+_eng_(\d+)_engtype_(.*)$", RegexOptions.IgnoreCase);
+
+        /// <summary>Ce que dit le nom d'un compteur de carte graphique ; null s'il ne suit pas la forme attendue.</summary>
+        private sealed class EngineName { public int Pid, Engine; public string Card, Type; }
 
         private IntPtr query, gpu, disk, network;
+        /// <summary>Noms déjà lus à la mesure précédente. Il y en a des centaines, presque toujours les mêmes d'une seconde à l'autre.</summary>
+        private Dictionary<string, EngineName> names = new Dictionary<string, EngineName>();
+        /// <summary>Place qu'a demandée chaque compteur la dernière fois.</summary>
+        private readonly Dictionary<IntPtr, uint> sizes = new Dictionary<IntPtr, uint>();
         /// <summary>Numéro de chaque carte graphique, par identifiant ; -1 pour celles qui n'existent que dans Windows.</summary>
         private Dictionary<string, int> cards = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
@@ -82,39 +89,55 @@ namespace ProcessLight
 
             List<KeyValuePair<string, double>> engines = Read(gpu);
             if (engines == null || !cards.Values.Any(n => n >= 0)) return;
-            var shares = new List<GpuShare>();
+            var shares = new List<GpuShare>(engines.Count);
+            var current = new Dictionary<string, EngineName>(engines.Count); // ceux des programmes fermés ne sont pas repris
             bool counted = false;
             foreach (KeyValuePair<string, double> engine in engines)
             {
-                Match name = GpuName.Match(engine.Key);
-                if (!name.Success) continue;
-                string card = name.Groups[2].Value;
+                EngineName name;
+                if (!names.TryGetValue(engine.Key, out name)) name = NameOf(engine.Key);
+                current[engine.Key] = name;
+                if (name == null) continue;
                 int number;
-                if (!cards.TryGetValue(card, out number))
+                if (!cards.TryGetValue(name.Card, out number))
                 {
                     if (!counted) NumberCards(); // branchée ou relancée depuis
                     counted = true;
-                    if (!cards.TryGetValue(card, out number)) cards[card] = number = -1;
+                    if (!cards.TryGetValue(name.Card, out number)) cards[name.Card] = number = -1;
                 }
                 if (number < 0) continue;
-                shares.Add(new GpuShare { Pid = int.Parse(name.Groups[1].Value), Gpu = number, Engine = int.Parse(name.Groups[3].Value), Type = TypeOf(name.Groups[4].Value), Percent = engine.Value });
+                shares.Add(new GpuShare { Pid = name.Pid, Gpu = number, Engine = name.Engine, Type = name.Type, Percent = engine.Value });
             }
+            names = current;
             Gpu = shares;
+        }
+
+        private static EngineName NameOf(string counter)
+        {
+            Match name = GpuName.Match(counter);
+            return name.Success ? new EngineName { Pid = int.Parse(name.Groups[1].Value), Card = name.Groups[2].Value, Engine = int.Parse(name.Groups[3].Value), Type = TypeOf(name.Groups[4].Value) } : null;
         }
 
         /// <summary>« VideoEncode » devient « Video Encode », comme dans le gestionnaire des tâches.</summary>
         public static string TypeOf(string name) { return Regex.Replace(name.Replace('_', ' '), "(?<=[a-z])(?=[A-Z])", " ").Trim(); }
 
         /// <returns>Null si Windows n'a pas de valeur à donner.</returns>
-        private static List<KeyValuePair<string, double>> Read(IntPtr counter)
+        private List<KeyValuePair<string, double>> Read(IntPtr counter)
         {
             if (counter == IntPtr.Zero) return null;
-            uint size = 0, count = 0;
-            if (PdhGetFormattedCounterArray(counter, FormatDouble, ref size, ref count, IntPtr.Zero) != MoreData) return null;
+            uint size, count = 0, answer;
+            // Demander d'abord la place nécessaire ferait tout calculer deux fois à Windows : on part de celle de la dernière fois.
+            if (!sizes.TryGetValue(counter, out size)) size = 4096;
             IntPtr items = Marshal.AllocHGlobal((int)size);
             try
             {
-                if (PdhGetFormattedCounterArray(counter, FormatDouble, ref size, ref count, items) != 0) return null;
+                while ((answer = PdhGetFormattedCounterArray(counter, FormatDouble, ref size, ref count, items)) == MoreData)
+                {
+                    size += size / 4; // de quoi en ouvrir quelques-uns de plus d'ici la prochaine mesure
+                    sizes[counter] = size;
+                    items = Marshal.ReAllocHGlobal(items, (IntPtr)(long)size);
+                }
+                if (answer != 0 || count == 0) return null;
                 var values = new List<KeyValuePair<string, double>>((int)count);
                 for (int i = 0; i < count; i++)
                 {

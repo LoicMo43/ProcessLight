@@ -170,6 +170,24 @@ namespace ProcessLight.Tests
                 Equal(Kind.Protected, KindOf(Proc(9, 1, exe), false, new Rule { Exe = exe, Protected = false }));
         }
 
+        private static void Test_reponses_sur_les_noms_retenues_sans_se_melanger()
+        {
+            // Assez de noms pour vider plusieurs fois la liste des réponses gardées : une protection ne doit jamais s'y perdre.
+            for (int i = 0; i < 5000; i++)
+            {
+                string exe = "invente" + i + ".exe";
+                True(!Catalog.IsUntouchable(exe) && !Catalog.IsLauncher(exe) && Catalog.FindGame(exe) == null, exe);
+                if (i % 500 != 0) continue;
+                foreach (string shape in new[] { "{0}.exe", "{0}.EXE", "{0}" })
+                {
+                    Func<string, string> named = name => string.Format(shape, name);
+                    Equal(true, Catalog.IsAntiCheat(named("BEService"))); Equal(true, Catalog.IsUntouchable(named("csrss"))); Equal(false, Catalog.IsAntiCheat(named("csrss")));
+                    Equal("Counter-Strike 2", Catalog.FindGame(named("cs2")).Title); Equal("steam", Catalog.FamilyOf(named("steam")).Id); Equal(true, Catalog.IsLauncher(named("explorer")));
+                    Equal("Mon titre", Catalog.TitleFor(named("invente" + i), "Mon titre")); Equal("Invente" + i, Catalog.TitleFor(named("invente" + i)));
+                }
+            }
+        }
+
         private static void Test_noms_de_programmes_bien_ecrits()
         {
             Equal("Discord", Catalog.TitleFor("discord.exe")); Equal("Invite de commandes", Catalog.TitleFor("CMD.EXE")); Equal("Elden Ring", Catalog.TitleFor("eldenring.exe"));
@@ -3157,7 +3175,8 @@ namespace ProcessLight.Tests
 
         /// <summary>
         /// Rôle du vrai ProcessLight. Des fichiers signal le commandent : « .panne » provoque une erreur dans la fenêtre, « .grave » une erreur
-        /// hors de portée, et le signal lui-même le ferme comme « Quitter ». Ses messages vont dans « .messages » au lieu de bloquer.
+        /// hors de portée, « .fenetre » agit sur la fenêtre (voir OnWindow), et le signal lui-même le ferme comme « Quitter ».
+        /// Ses messages vont dans « .messages » au lieu de bloquer.
         /// </summary>
         private static int RunRealApp(string signal, string[] args)
         {
@@ -3167,6 +3186,14 @@ namespace ProcessLight.Tests
                 for (bool broken = false; !File.Exists(signal); Thread.Sleep(50))
                 {
                     if (File.Exists(signal + ".grave")) throw new InvalidOperationException("panne grave");
+                    if (File.Exists(signal + ".fenetre"))
+                    {
+                        string order = File.ReadAllText(signal + ".fenetre"), answer = null;
+                        Application.Current.Dispatcher.Invoke(new Action(delegate { answer = OnWindow(order); }));
+                        File.Delete(signal + ".fenetre");
+                        File.WriteAllText(signal + ".reponse.tmp", answer);
+                        File.Move(signal + ".reponse.tmp", signal + ".reponse");
+                    }
                     if (broken || !File.Exists(signal + ".panne")) continue;
                     broken = true;
                     Application.Current.Dispatcher.BeginInvoke(new Action(delegate { throw new InvalidOperationException("panne d'essai"); }));
@@ -3174,6 +3201,35 @@ namespace ProcessLight.Tests
                 Application.Current.Dispatcher.Invoke(new Action(Application.Current.Shutdown));
             }) { IsBackground = true }.Start();
             return Program.Main(args);
+        }
+
+        /// <summary>Dans le vrai ProcessLight : réduit, rétablit ou ferme sa fenêtre, puis dit où elle en est et si sa liste montre l'appli réglée.</summary>
+        private static string OnWindow(string order)
+        {
+            Window window = Application.Current.Windows.Cast<Window>().FirstOrDefault(w => w.Title == "ProcessLight");
+            if (window == null) return "aucune";
+            if (order == "reduire") window.WindowState = WindowState.Minimized;
+            if (order == "retablir") window.WindowState = WindowState.Normal;
+            if (order == "fermer") window.Close();
+            bool running = ((ListBox)window.FindName("List")).Items.Cast<Row>().Any(r => r.HasRule); // l'onglet « Ouverts » ne garde pas un programme fermé
+            return (!window.IsVisible ? "fermée" : window.WindowState == WindowState.Minimized ? "réduite" : "ouverte") + ", " + (running ? "appli en marche" : "appli fermée");
+        }
+
+        private static string Ask(Process light, string signal, string order)
+        {
+            File.WriteAllText(signal + ".ordre", order);
+            File.Move(signal + ".ordre", signal + ".fenetre");
+            for (int i = 0; i < 200 && !File.Exists(signal + ".reponse"); i++) if (light.WaitForExit(50)) throw new Exception("ProcessLight s'est fermé tout seul, code 0x" + light.ExitCode.ToString("X8"));
+            string answer = File.ReadAllText(signal + ".reponse");
+            File.Delete(signal + ".reponse");
+            return answer;
+        }
+
+        private static void WaitWindow(Process light, string signal, string wanted)
+        {
+            string seen = null;
+            for (int i = 0; i < 100 && (seen = Ask(light, signal, "voir")) != wanted; i++) Thread.Sleep(50);
+            Equal(wanted, seen);
         }
 
         /// <summary>Le vrai ProcessLight, sans fenêtre, sur les dossiers d'essai de ce test.</summary>
@@ -3241,6 +3297,35 @@ namespace ProcessLight.Tests
             Equal(1, light.ExitCode);
             True(File.ReadAllText(signal + ".messages").Contains("ProcessLight doit se fermer. Erreur imprévue pendant l'exécution : panne grave"), "raison donnée");
             True(File.ReadAllText(journal).Contains("panne grave"), "notée aussi");
+        }
+
+        private static void Test_fenetre_creee_a_sa_premiere_ouverture_et_au_repos_une_fois_reduite()
+        {
+            string data = Path.Combine(work, "fenetre-donnees"), signal;
+            RuleStore s = Store("fenetre-donnees");
+            s.Save(new Rule { Exe = "applifenetre.exe", Title = "Appli", MaskValue = 3 });
+            Process app = Fake("applifenetre.exe", "--dormir 60"), light = RealApp(data, work, out signal);
+            WaitMask(app, 3, light);
+            Equal("aucune", Ask(light, signal, "voir")); // la surveillance n'a pas besoin d'elle
+
+            using (EventWaitHandle wake = EventWaitHandle.OpenExisting(@"Local\ProcessLight.Ouvrir." + data.ToLowerInvariant().Replace('\\', '/'))) wake.Set(); // ProcessLight.exe ouvert une seconde fois
+            WaitWindow(light, signal, "ouverte, appli en marche");
+
+            // Réduite, elle ne se met plus à jour, mais les règles s'appliquent toujours.
+            Equal("réduite, appli en marche", Ask(light, signal, "reduire"));
+            app.ProcessorAffinity = new IntPtr((long)Topology.Detect().All);
+            WaitMask(app, 3, light);
+            app.Kill(); app.WaitForExit();
+            Thread.Sleep(3500);
+            Equal("réduite, appli en marche", Ask(light, signal, "voir"));
+            Ask(light, signal, "retablir");
+            WaitWindow(light, signal, "ouverte, appli fermée");
+
+            Equal("fermée, appli fermée", Ask(light, signal, "fermer"));
+            app = Fake("applifenetre.exe", "--dormir 60");
+            WaitMask(app, 3, light);
+            Equal("fermée, appli fermée", Ask(light, signal, "voir"));
+            Quit(light, signal);
         }
 
         private static void Test_regles_interdites_au_demarrage_ProcessLight_dit_pourquoi()
@@ -4704,6 +4789,26 @@ namespace ProcessLight.Tests
                 Using("System", 0.4, 0.1, 0.3, 0, "GPU 0 - 3D"), Using("csrss.exe", 0, 3.2, 0, 0, "GPU 0 - 3D", 2), Using("spoolsv.exe", 0, 6.3, 0, 0, null)
             };
             return new UsageReading { Programs = programs, Count = programs.Sum(p => p.Processes.Count), Memory = 51, Installed = 32L << 30, Transfer = 14.5 * 1048576, Gpu = 87.4, Disk = 2, Network = 14.2e6 / 8 };
+        }
+
+        private static void Test_ligne_de_processus_redessinee_seulement_si_elle_change()
+        {
+            Func<ProcessLine> line = () => new ProcessLine { Exe = "a.exe", Title = "A", Rule = "", Cpu = "0 %", Memory = "1,0 Mo", Transfer = "0 Mo/s", Gpu = "0 %", Engine = "", CpuHeat = "0", MemoryHeat = "0", TransferHeat = "0", GpuHeat = "0", Spoken = "A" };
+            var row = new ProcessRow("a.exe", null) { Line = line() };
+            int drawn = 0;
+            row.PropertyChanged += delegate { drawn++; };
+            row.Line = line();
+            Equal(0, drawn);
+            // Chaque information compte, y compris une qu'on ajouterait plus tard.
+            foreach (PropertyInfo part in typeof(ProcessLine).GetProperties().Where(p => p.CanWrite && p.Name != "Spoken"))
+            {
+                ProcessLine other = line();
+                part.SetValue(other, part.PropertyType == typeof(string) ? "autre" : part.PropertyType == typeof(bool) ? (object)true : new DrawingImage(), null);
+                int before = drawn;
+                row.Line = other;
+                True(drawn == before + 1 && row.Line == other, part.Name);
+                row.Line = line();
+            }
         }
 
         private static void Test_page_des_processus()

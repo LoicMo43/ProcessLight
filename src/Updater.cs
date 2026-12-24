@@ -8,6 +8,7 @@ using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 namespace ProcessLight
@@ -48,6 +49,12 @@ namespace ProcessLight
         /// <summary>La nouvelle version est en place : il reste à fermer celle-ci et à appeler Restart.</summary>
         public bool Installed { get; private set; }
         public bool Enabled { get { return address != null; } }
+        /// <summary>Une recherche est en cours.</summary>
+        public bool Searching { get; private set; }
+        /// <summary>Erreur imprévue pendant la dernière recherche, ou null.</summary>
+        public string Problem { get; private set; }
+        /// <summary>Une recherche commence ou se termine.</summary>
+        public event Action Changed;
 
         /// <summary>Programme remplacé, gardé jusqu'à ce que le nouveau ait démarré.</summary>
         private string Former { get { return program + ".ancien"; } }
@@ -70,6 +77,23 @@ namespace ProcessLight
         }
 
         // ---- Recherche ----
+
+        /// <summary>Comme Check, sans retenir l'interface. À appeler depuis son thread.</summary>
+        public async void Search(Journal journal)
+        {
+            if (Searching) return;
+            Searching = true;
+            Tell();
+            Problem = await Task.Run(() => journal.Try("la recherche de mise à jour", Check));
+            Searching = false;
+            Tell();
+        }
+
+        private void Tell()
+        {
+            Action changed = Changed;
+            if (changed != null) changed();
+        }
 
         /// <summary>Met à jour Available et LastError. Ne lève pas d'exception si internet ou GitHub manque.</summary>
         public void Check()

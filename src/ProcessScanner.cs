@@ -31,6 +31,17 @@ namespace ProcessLight
         public bool ByPlace;
         /// <summary>C'est un jeu : ProcessLight ne l'ouvre pas, quelle que soit la règle (Classification.Game).</summary>
         public bool Game;
+
+        private string id;
+        /// <summary>Le désigne sans confusion possible, même si Windows redonne son numéro (Originals.Id). Pid et CreateTime ne changent plus ensuite.</summary>
+        public string Id { get { return id ?? (id = Originals.Id(Pid, CreateTime)); } }
+
+        /// <summary>Le même programme au passage précédent : ce qu'on savait de lui et qui ne change pas est repris, sans le redemander ni le réécrire.</summary>
+        internal void Resume(ProcInfo past)
+        {
+            Path = past.Path;
+            id = past.Id;
+        }
     }
 
     /// <summary>
@@ -133,7 +144,7 @@ namespace ProcessLight
             foreach (ProcInfo p in now)
             {
                 ProcInfo found;
-                if (past.TryGetValue(p.Pid, out found) && found.CreateTime == p.CreateTime) p.Path = found.Path;
+                if (past.TryGetValue(p.Pid, out found) && found.CreateTime == p.CreateTime) p.Resume(found);
                 // Un parent plus récent que l'enfant est un numéro de processus réutilisé, pas un vrai parent.
                 p.ParentOpen = open.TryGetValue(p.ParentPid, out found) && found.CreateTime <= p.CreateTime;
                 if (p.ParentOpen) p.Parent = found;

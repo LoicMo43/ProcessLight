@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace ProcessLight
@@ -46,6 +47,18 @@ namespace ProcessLight
         {
             try { step(); return true; }
             catch (Exception e) { Add(during, e); return false; }
+        }
+
+        /// <summary>Exécute une action demandée par l'utilisateur. Son échec se dit à l'écran ; si rien ne l'avait prévu, il est aussi noté ici.</summary>
+        /// <returns>La raison de l'échec, ou null.</returns>
+        public string Try(string during, Action action)
+        {
+            try { action(); return null; }
+            catch (Exception e)
+            {
+                if (!(Disk.Refused(e) || e is ExternalException || e is ArgumentException || e is FormatException)) Add(during, e);
+                return e.Message;
+            }
         }
 
         /// <returns>L'erreur en une phrase, telle qu'elle sera montrée.</returns>

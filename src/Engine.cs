@@ -739,7 +739,7 @@ namespace ProcessLight
             return t;
         }
         private bool Visible(ProcInfo p) { return p.SessionId == session && p.Pid != self && p.Name.Length > 0; }
-        private static string Id(ProcInfo p) { return Originals.Id(p.Pid, p.CreateTime); }
+        private static string Id(ProcInfo p) { return p.Id; }
 
         private string SteamName(int appId)
         {

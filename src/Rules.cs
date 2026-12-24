@@ -79,12 +79,11 @@ namespace ProcessLight
         /// <summary>Ce programme ouvert est le launcher que cette règle fait régler.</summary>
         public bool Launches(ProcInfo p)
         {
-            string key = LauncherKey;
-            if (key == null) return false;
+            if (!Protected) return false;
             if (string.IsNullOrEmpty(LauncherPath))
             {
                 LauncherFamily family = Catalog.FamilyOf(p.Name, p.Path);
-                return family != null && family.Id == Launcher;
+                return family != null && family.Adjustable && family.Id == Launcher;
             }
             return p.Name.Equals(Path.GetFileName(LauncherPath), StringComparison.OrdinalIgnoreCase) && (p.Path == null || !Catalog.IsVague(p.Name) || NtPath.Same(p.Path, LauncherPath));
         }

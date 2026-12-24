@@ -9,6 +9,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
@@ -170,6 +172,9 @@ namespace ProcessLight
         /// <summary>Entre l'ouverture du launcher et celle du jeu : certains launchers se ferment aussitôt.</summary>
         private static readonly TimeSpan WhenAwaiting = TimeSpan.FromSeconds(1);
 
+        /// <summary>Passages sans personne devant avant de rendre la mémoire : la fenêtre peut être rouverte aussitôt. Puis une fois par heure.</summary>
+        private const int PassesBeforeRest = 3, PassesAnHour = 1200;
+
         /// <summary>Message quand il n'y a pas de fenêtre pour l'afficher ; remplacé dans les tests.</summary>
         /// <returns>Vrai si l'utilisateur veut réessayer : le bouton n'est proposé que si on le demande.</returns>
         public static Func<string, bool, bool> Tell = delegate(string text, bool retry)
@@ -278,9 +283,20 @@ namespace ProcessLight
             return folder == null ? null : Path.GetFullPath(folder);
         }
 
+        /// <summary>Rend à Windows la mémoire qui ne sert plus une fois la fenêtre fermée. Ce qui resservira reviendra tout seul.</summary>
+        private static void Rest()
+        {
+            GC.Collect();
+            SetProcessWorkingSetSize(new IntPtr(-1), new IntPtr(-1), new IntPtr(-1)); // -1 : ProcessLight lui-même, puis « le moins possible »
+        }
+
+        [DllImport("kernel32.dll")] private static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
+
         private static void Run(Watch watch, bool background, EventWaitHandle wake, Updater updater, AutoStart autoStart)
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            // Dessinée par le processeur : charger le pilote de la carte graphique prendrait 40 Mo pour quelques textes, et la laisse entière aux jeux.
+            RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             // Une erreur imprévue ne ferme pas ProcessLight : elle est notée, puis annoncée au passage suivant.
             app.DispatcherUnhandledException += delegate(object sender, DispatcherUnhandledExceptionEventArgs e) { watch.Journal.Add("l'affichage", e.Exception); e.Handled = true; };
             Forms.Application.SetUnhandledExceptionMode(Forms.UnhandledExceptionMode.CatchException);
@@ -292,50 +308,67 @@ namespace ProcessLight
             if (shortThreads.RecoveredFrom != null) watch.Journal.Add("Les réglages des threads courts étaient illisibles : les valeurs d'origine notées sont perdues pour ProcessLight. Le fichier a été mis de côté ici : " + shortThreads.RecoveredFrom);
             var hotkeys = new Hotkeys(shortThreads);
             var reset = new Reset(watch, shortThreads, hotkeys, autoStart, watch.Store.Desktop);
-            var main = new MainWindow(watch, shortThreads, hotkeys, updater, autoStart, reset);
-            Window window = main.Window;
+            Theme theme = Theme.Load(watch.Store.DataDirectory, watch.Journal);
 
+            bool quitting = false;
+            Action quit = delegate { quitting = true; app.Shutdown(); };
+            Action refresh = null;
+            // La fenêtre n'est créée qu'à sa première ouverture : d'ici là, elle prendrait de la mémoire pour rien.
+            MainWindow main = null;
+            Window window = null;
+            // Réduite dans la barre des tâches, personne ne la regarde : comme si elle était fermée.
+            Func<bool> seen = () => window != null && window.IsVisible && window.WindowState != WindowState.Minimized;
+            Action create = delegate
+            {
+                if (main != null) return;
+                var created = new MainWindow(watch, shortThreads, hotkeys, updater, autoStart, reset, theme);
+                window = created.Window;
+                window.Closing += delegate(object sender, CancelEventArgs e) { if (!quitting) { e.Cancel = true; window.Hide(); } };
+                window.IsVisibleChanged += delegate { if (seen()) refresh(); };
+                window.StateChanged += delegate { if (seen()) refresh(); };
+                created.UpdateInstalled += quit; // Main ouvre ensuite la nouvelle version
+                created.Quit += quit;
+                created.MeasureNow += refresh;
+                main = created;
+            };
             Action open = delegate
             {
+                create();
                 window.Show();
                 if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
                 window.Activate();
             };
-            bool quitting = false;
-            Action quit = delegate { quitting = true; app.Shutdown(); };
-            window.Closing += delegate(object sender, CancelEventArgs e) { if (!quitting) { e.Cancel = true; window.Hide(); } };
-            main.UpdateInstalled += quit; // Main ouvre ensuite la nouvelle version
-            main.Quit += quit;
 
-            using (var tray = new Tray(open, alert => { open(); main.Open(alert); }, () => updater.Available != null, delegate { open(); main.OpenUpdate(); }, () => watch.Launchers, exe => { if (!main.OpenLauncher(exe)) open(); }, quit))
+            using (var tray = new Tray(open, alert => { open(); main.Open(alert); }, () => updater.Available != null, delegate { open(); main.OpenUpdate(); }, () => watch.Launchers, exe => { create(); if (!main.OpenLauncher(exe)) open(); }, quit))
             {
                 bool busy = false, first = true;
+                int unseen = 0;
                 var timer = new DispatcherTimer(DispatcherPriority.Background);
-                Action refresh = async delegate
+                refresh = async delegate
                 {
-                    if (updater.Due(window.IsVisible)) main.CheckUpdate();
-                    watch.Usage.Wanted = window.IsVisible && main.ShowsProcesses;
-                    timer.Interval = watch.Usage.Wanted ? WhenMeasuring : watch.Engine.AwaitingGame ? WhenAwaiting : window.IsVisible ? WhenVisible : WhenHidden;
+                    bool visible = seen();
+                    if (visible) unseen = 0;
+                    if (updater.Due(visible)) { if (main == null) updater.Search(watch.Journal); else main.CheckUpdate(); }
+                    watch.Usage.Wanted = visible && main.ShowsProcesses;
+                    timer.Interval = watch.Usage.Wanted ? WhenMeasuring : watch.Engine.AwaitingGame ? WhenAwaiting : visible ? WhenVisible : WhenHidden;
                     if (busy) return;
                     busy = true;
                     try
                     {
-                        bool visible = window.IsVisible;
                         List<ProgramEntry> latest = await Task.Run(() => watch.Pass(visible));
                         tray.Show(watch.Current, watch.News);
                         bool finished = false;
                         watch.Journal.Guard("le retour en arrière", delegate { finished = reset.Continue(); });
                         // Demandé avant une fermeture de ProcessLight, ou terminé fenêtre fermée : l'état se voit dès qu'on ouvre la fenêtre.
-                        if ((first && reset.Asked) || (finished && !window.IsVisible)) main.OpenReset();
+                        if ((first && reset.Asked) || (finished && (window == null || !window.IsVisible))) { create(); main.OpenReset(); }
                         first = false;
                         if (finished && !main.ShowsReset) tray.Say("Tout est remis comme avant", "Tu peux supprimer ProcessLight. Clique ici pour voir comment.", delegate { open(); main.OpenReset(); });
-                        if (window.IsVisible) main.Update(latest);
+                        if (seen()) main.Update(latest);
+                        else if (++unseen % PassesAnHour == PassesBeforeRest) Rest();
                     }
                     finally { busy = false; }
                 };
                 timer.Tick += delegate { refresh(); };
-                window.IsVisibleChanged += delegate { if (window.IsVisible) refresh(); };
-                main.MeasureNow += refresh;
                 timer.Start();
 
                 RegisteredWaitHandle waiting = ThreadPool.RegisterWaitForSingleObject(wake, delegate { app.Dispatcher.BeginInvoke(open); }, null, Timeout.Infinite, false);

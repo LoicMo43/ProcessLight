@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -142,19 +143,62 @@ namespace ProcessLight
             new LauncherFamily("xbox", "Xbox", false, "XboxPcApp*", "XboxPcTray")
         };
 
+        /// <summary>Tout ce que les listes ci-dessus disent d'un nom de fichier.</summary>
+        private sealed class NameFacts
+        {
+            public KnownGame Game;
+            public bool AntiCheat, Software, Windows, Explorer, Vague;
+            /// <summary>Launchers qui portent ce nom, dans l'ordre de Families ; null si aucun, comme presque toujours.</summary>
+            public List<LauncherFamily> Families;
+            /// <summary>Titre tiré de nos listes, ou null.</summary>
+            public string Title;
+            /// <summary>Titre tiré du nom lui-même.</summary>
+            public string Plain;
+        }
+
+        /// <summary>Un nom donne toujours la même réponse : elle est cherchée une seule fois, et non à chaque passage pour chaque programme ouvert.</summary>
+        private static readonly ConcurrentDictionary<string, NameFacts> Seen = new ConcurrentDictionary<string, NameFacts>(StringComparer.Ordinal);
+        /// <summary>Bien plus que de programmes différents sur un PC. Au-delà, on repart de zéro plutôt que de grossir sans fin.</summary>
+        private const int MaxSeen = 2000;
+
+        private static NameFacts Facts(string exe)
+        {
+            NameFacts facts;
+            if (Seen.TryGetValue(exe, out facts)) return facts;
+            string name = BaseName(exe), title;
+            facts = new NameFacts
+            {
+                Game = Games.FirstOrDefault(g => Matches(name, g.Prefix)),
+                AntiCheat = MatchesAny(name, AntiCheats),
+                Software = MatchesAny(name, Software),
+                Windows = MatchesAny(name, WindowsCore),
+                Explorer = name.Equals("explorer", StringComparison.OrdinalIgnoreCase),
+                Vague = Families.Any(f => MatchesAny(name, f.Vague)),
+                Plain = name.Length == 0 ? exe : char.ToUpper(name[0]) + name.Substring(1)
+            };
+            List<LauncherFamily> families = Families.Where(f => MatchesAny(name, f.Exes) || MatchesAny(name, f.Vague)).ToList();
+            if (families.Count > 0) facts.Families = families;
+            facts.Title = facts.Game != null ? facts.Game.Title : Titles.TryGetValue(name, out title) ? title : null;
+            if (Seen.Count >= MaxSeen) Seen.Clear();
+            Seen[exe] = facts;
+            return facts;
+        }
+
         /// <param name="path">Chemin de ce fichier, ou null s'il est inconnu : son nom décide alors seul.</param>
         public static LauncherFamily FamilyOf(string exe, string path = null)
         {
-            return Families.FirstOrDefault(f => MatchesAny(exe, f.Exes) || (MatchesAny(exe, f.Vague) && (path == null || path.Substring(0, path.LastIndexOf('\\') + 1).EndsWith(f.Home, StringComparison.OrdinalIgnoreCase))));
+            List<LauncherFamily> named = Facts(exe).Families;
+            if (named == null) return null;
+            return named.FirstOrDefault(f => MatchesAny(BaseName(exe), f.Exes) || path == null || path.Substring(0, path.LastIndexOf('\\') + 1).EndsWith(f.Home, StringComparison.OrdinalIgnoreCase));
         }
         /// <summary>« Launcher.exe » : ce nom ne dit pas de quel programme il s'agit.</summary>
-        public static bool IsVague(string exe) { return Families.Any(f => MatchesAny(exe, f.Vague)); }
+        public static bool IsVague(string exe) { return Facts(exe).Vague; }
         public static LauncherFamily Family(string id) { return Families.FirstOrDefault(f => f.Id == id); }
-        public static KnownGame FindGame(string exe) { return Games.FirstOrDefault(g => Matches(BaseName(exe), g.Prefix)); }
-        public static bool IsAntiCheat(string exe) { return MatchesAny(exe, AntiCheats); }
-        public static bool IsSoftware(string exe) { return MatchesAny(exe, Software); }
-        public static bool IsUntouchable(string exe) { return MatchesAny(exe, AntiCheats) || MatchesAny(exe, WindowsCore); }
-        public static bool IsLauncher(string exe, string path = null) { return FamilyOf(exe, path) != null || BaseName(exe).Equals("explorer", StringComparison.OrdinalIgnoreCase); }
+        public static KnownGame FindGame(string exe) { return Facts(exe).Game; }
+        public static bool IsAntiCheat(string exe) { return Facts(exe).AntiCheat; }
+        public static bool IsSoftware(string exe) { return Facts(exe).Software; }
+        public static bool IsUntouchable(string exe) { NameFacts facts = Facts(exe); return facts.AntiCheat || facts.Windows; }
+        public static bool IsLauncher(string exe, string path = null) { return Facts(exe).Explorer || FamilyOf(exe, path) != null; }
 
         public static string BaseName(string exe)
         {
@@ -164,12 +208,8 @@ namespace ProcessLight
         /// <param name="saved">Nom déjà enregistré, ou null. Celui de nos listes passe avant : une ancienne version a pu mal l'écrire.</param>
         public static string TitleFor(string exe, string saved = null)
         {
-            KnownGame game = FindGame(exe);
-            if (game != null) return game.Title;
-            string name = BaseName(exe), title;
-            if (Titles.TryGetValue(name, out title)) return title;
-            if (!string.IsNullOrWhiteSpace(saved)) return saved;
-            return name.Length == 0 ? exe : char.ToUpper(name[0]) + name.Substring(1);
+            NameFacts facts = Facts(exe);
+            return facts.Title ?? (string.IsNullOrWhiteSpace(saved) ? facts.Plain : saved);
         }
 
         /// <param name="p">Programme déjà relié à ses parents (ProcessScanner.Link). Son dossier, s'il est connu, peut ajouter une protection, jamais en retirer.</param>
@@ -205,8 +245,7 @@ namespace ProcessLight
             ProcInfo parent = p.Parent;
             for (int depth = 0; depth < 32 && parent != null; depth++, parent = parent.Parent)
             {
-                string name = BaseName(parent.Name);
-                if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return;
+                if (Facts(parent.Name).Explorer) return;
                 if (IsAntiCheat(parent.Name) || FindGame(parent.Name) != null || IsLauncher(parent.Name)) { gameParent = true; sure |= direct; }
                 if (IsSoftware(parent.Name)) direct = false;
                 if (IsLauncher(parent.Name))
@@ -218,9 +257,9 @@ namespace ProcessLight
             }
         }
 
-        private static bool MatchesAny(string exe, string[] patterns)
+        /// <param name="name">Sans son extension (BaseName).</param>
+        private static bool MatchesAny(string name, string[] patterns)
         {
-            string name = BaseName(exe);
             foreach (string pattern in patterns) if (Matches(name, pattern)) return true;
             return false;
         }
