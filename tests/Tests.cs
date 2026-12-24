@@ -4385,7 +4385,10 @@ namespace ProcessLight.Tests
             public void Dispose() { listener.Close(); }
         }
 
-        /// <summary>Vrai petit programme avec ce numéro de version. Lancé, il note ses arguments à côté de lui puis attend.</summary>
+        /// <summary>
+        /// Vrai petit programme avec ce numéro de version. Lancé, il note ses arguments à côté de lui puis attend d'être fermé par le test.
+        /// Deux minutes, plus que toutes les attentes d'un test : avec 20 s, sur une machine lente de GitHub, l'ancienne version se fermait avant que la nouvelle soit vue (2026-12-24).
+        /// </summary>
         private static string Build(string folder, string version, string name = "ProcessLight")
         {
             string path = Path.Combine(work, folder, name + ".exe");
@@ -4393,7 +4396,7 @@ namespace ProcessLight.Tests
             using (var compiler = new Microsoft.CSharp.CSharpCodeProvider())
             {
                 var result = compiler.CompileAssemblyFromSource(new System.CodeDom.Compiler.CompilerParameters { GenerateExecutable = true, OutputAssembly = path, CompilerOptions = "/target:winexe" },
-                    "[assembly: System.Reflection.AssemblyVersion(\"" + version + "\")] static class P { static void Main(string[] a) { System.IO.File.WriteAllText(System.Reflection.Assembly.GetExecutingAssembly().Location + \".lance\", \"" + version + "|\" + string.Join(\"|\", a)); System.Threading.Thread.Sleep(20000); } }");
+                    "[assembly: System.Reflection.AssemblyVersion(\"" + version + "\")] static class P { static void Main(string[] a) { System.IO.File.WriteAllText(System.Reflection.Assembly.GetExecutingAssembly().Location + \".lance\", \"" + version + "|\" + string.Join(\"|\", a)); System.Threading.Thread.Sleep(120000); } }");
                 Equal(0, result.Errors.Count);
             }
             return path;
