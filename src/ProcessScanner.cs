@@ -25,6 +25,8 @@ namespace ProcessLight
         public Kind Kind;
         /// <summary>Protégé seulement à cause de son dossier.</summary>
         public bool ByPlace;
+        /// <summary>C'est un jeu : ProcessLight ne l'ouvre pas, quelle que soit la règle (Classification.Game).</summary>
+        public bool Game;
     }
 
     /// <summary>

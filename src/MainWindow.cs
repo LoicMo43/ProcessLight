@@ -570,7 +570,7 @@ namespace ProcessLight
             selected = exe;
             statusOverride = null;
             pendingMask = rule == null ? topology.All : topology.Clamp(rule.MaskValue);
-            pendingProtected = rule != null ? rule.Protected : current.Kind == Kind.Protected;
+            pendingProtected = current.Game || (rule != null ? rule.Protected : current.Kind == Kind.Protected);
             pendingLock = rule != null && rule.Locks;
             pendingLauncher = rule == null ? null : rule.LauncherPath;
             pendingFamily = rule == null ? null : rule.Launcher;
@@ -613,6 +613,12 @@ namespace ProcessLight
         {
             if (selected == null) return; // un import a pris la place du détail
             Rule rule = store.Get(selected);
+            if (current.Game && !pendingProtected) // reconnu pendant que sa page était ouverte
+            {
+                pendingProtected = filling = true;
+                modeProtected.IsChecked = true;
+                filling = false;
+            }
             bool blocked = current.Kind == Kind.Launcher;
             bool saved = rule != null && rule.Protected && pendingProtected;
 
@@ -623,8 +629,9 @@ namespace ProcessLight
             dExe.ToolTip = file;
 
             modeBox.Visibility = Show(!blocked);
-            modeNormal.IsEnabled = !current.Locked;
-            modeBox.ToolTip = current.Locked ? "ProcessLight connaît ce jeu et ne le modifiera jamais directement." : null;
+            modeNormal.IsEnabled = !current.Locked && !current.Game;
+            modeBox.ToolTip = current.Locked ? "ProcessLight connaît ce jeu et ne le modifiera jamais directement."
+                : current.Game ? "C'est un jeu : il est rangé avec tes jeux, ou un launcher l'a ouvert. ProcessLight ne le modifie jamais directement." : null;
             blockedCard.Visibility = Show(blocked);
             proofCard.Visibility = Show(!blocked && rule != null);
             coresCard.Visibility = Show(!blocked);
@@ -648,7 +655,7 @@ namespace ProcessLight
                 ? "Le réglage s'applique au prochain lancement. ProcessLight ne touche pas au jeu : il note les cœurs donnés au lancement, sans relire le jeu ensuite."
                 : "Le réglage s'applique tout de suite, puis à chaque ouverture tant que ProcessLight tourne. Si c'est un jeu avec anticheat, choisis « Jeu protégé ».";
             if (pendingProtected && rule == null && current.ByPlace)
-                modeNote.Text = "Il est rangé avec tes jeux" + (current.Place.Family == null ? "" : " " + Catalog.Family(current.Place.Family).Name) + " : ProcessLight le traite comme un jeu protégé. Si c'est un logiciel, choisis « Appli ».\n" + modeNote.Text;
+                modeNote.Text = "Il est rangé avec tes jeux" + (current.Place.Family == null ? "" : " " + Catalog.Family(current.Place.Family).Name) + " : ProcessLight le traite comme un jeu protégé" + (current.Game ? ", et ne l'ouvre jamais.\n" : ". Si tu veux régler ce logiciel, choisis « Appli ».\n") + modeNote.Text;
 
             if (pendingProtected)
             {
@@ -755,6 +762,7 @@ namespace ProcessLight
             else if (dirty) launcherText.Text = "Enregistre : ProcessLight réglera " + name + " à ta place, et le jeu héritera de ses cœurs.";
             else if (state == null || state.State == LauncherState.Closed) launcherText.Text = "ProcessLight réglera " + name + " tout seul, dès qu'il s'ouvrira. Attends trois secondes avant de lancer le jeu.";
             else if (state.State == LauncherState.UsedByOtherGame) launcherText.Text = "Un launcher ne garde qu'un réglage à la fois. Change-le avant de lancer ce jeu :";
+            else if (state.State == LauncherState.IsGame) launcherText.Text = "ProcessLight ne règle pas " + name + ", qu'il traite comme un jeu. Choisis plutôt Steam ou le launcher habituel de ce jeu.";
             else if (state.State == LauncherState.Denied) launcherText.Text = "Ferme complètement " + name + ", puis ouvre-le avec un raccourci ProcessLight.";
             else launcherText.Text = "Lance le jeu depuis " + name + ", comme d'habitude.";
 
@@ -857,7 +865,12 @@ namespace ProcessLight
         private void PickLauncher()
         {
             string file = AskLauncher("Choisir le launcher du jeu");
-            if (file == null) return;
+            if (file != null) ChooseLauncher(file);
+        }
+
+        /// <summary>L'utilisateur a montré ce fichier avec « Autre… ».</summary>
+        internal void ChooseLauncher(string file)
+        {
             string exe = Path.GetFileName(file);
             LauncherFamily family = Catalog.FamilyOf(exe, file);
             LauncherStatus state = engine.LauncherOf(selected);
@@ -865,6 +878,11 @@ namespace ProcessLight
             if (!Rule.AcceptsLauncher(current.Exe, exe))
             {
                 Say("Ce fichier n'est pas un launcher que ProcessLight peut régler.", true);
+                return;
+            }
+            if (family == null && engine.IsGameFile(file))
+            {
+                Say("Ce fichier est rangé avec tes jeux : ProcessLight ne l'ouvre pas. Choisis plutôt Steam ou le launcher habituel de ce jeu.", true);
                 return;
             }
             // Launcher déjà connu : pas besoin de son chemin, sauf s'il faut un raccourci.
@@ -973,7 +991,7 @@ namespace ProcessLight
         public void ShowImport(string path)
         {
             RuleFile file = RuleFile.Read(path);
-            importing = file.Plan(store, topology, exe => entries.Any(e => e.Kind == Kind.Protected && Same(e.Exe, exe)));
+            importing = file.Plan(store, topology, exe => entries.Any(e => e.Kind == Kind.Protected && Same(e.Exe, exe)), exe => entries.Any(e => e.Game && Same(e.Exe, exe)));
             Topology origin = file.Origin;
             int there = origin == null ? 0 : Topology.CountBits(origin.All), here = Topology.CountBits(topology.All);
             importSource.Text = Path.GetFileName(path) + (there == 0 || there == here ? "" : "  ·  Fait sur un processeur à " + there + " threads, celui-ci en a " + here);

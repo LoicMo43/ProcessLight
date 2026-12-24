@@ -187,6 +187,43 @@ namespace ProcessLight.Tests
                 Equal(Kind.Untouchable, KindOf(Proc(9, 1, exe), false, new Rule { Exe = exe }));
         }
 
+        private static void Test_anticheats_ajoutes_le_24_decembre()
+        {
+            foreach (string exe in new[] { "denuvo-anti-cheat-update-service.exe", "denuvo-anti-cheat-crash-report.exe", "SGuard64.exe", "SGuardSvc64.exe", "SGuardUpdate64.exe", "EQU8.exe", "agent.x86.equ8.exe", "anticheat.x64.equ8.exe" })
+            {
+                Equal(true, Catalog.IsAntiCheat(exe)); Equal(Kind.Untouchable, KindOf(Proc(9, 1, exe), false, new Rule { Exe = exe }));
+                Equal(false, Affinity.Allowed(exe, Kind.Normal)); Equal(false, Rule.AcceptsLauncher("jeu.exe", exe));
+                Equal(Kind.Protected, KindOf(Proc(7, 6, "inconnu.exe"), false, null, Proc(6, 1, exe))); // ce qu'il démarre est un jeu
+            }
+            foreach (string exe in new[] { "guard64.exe", "equalizer.exe", "denuvo.exe" }) Equal(false, Catalog.IsUntouchable(exe));
+        }
+
+        /// <summary>Lancé par un launcher ou rangé avec les jeux : une règle « Appli » n'y change plus rien, sauf pour un logiciel connu.</summary>
+        private static void Test_une_regle_d_appli_ne_fait_jamais_ouvrir_un_jeu()
+        {
+            Func<string, Rule> app = exe => new Rule { Exe = exe, MaskValue = 3 };
+            foreach (string parent in new[] { "steam.exe", "EADesktop.exe", "Battle.net.exe", "RiotClientServices.exe", "start_protected_game.exe", "SGuard64.exe", "cs2.exe" })
+                Equal(Kind.Protected, KindOf(Proc(7, 6, "inconnu.exe"), false, app("inconnu.exe"), Proc(6, 1, parent)));
+            Equal(Kind.Protected, KindOf(Proc(7, 6, "inconnu.exe"), false, app("inconnu.exe"), Proc(5, 1, "steam.exe"), Proc(6, 5, "truc.exe")));
+            ProcInfo placed = Proc(7, 6, "inconnu.exe");
+            placed.Place = new GamePlace { Family = "epic" };
+            Equal(Kind.Protected, KindOf(placed, false, app("inconnu.exe")));
+
+            // Un navigateur ouvert depuis un launcher, ou un logiciel vendu par Steam : protégés d'office, mais le choix reste possible.
+            foreach (string exe in new[] { "chrome.exe", "wallpaper64.exe", "obs64.exe" })
+            {
+                ProcInfo tool = Proc(7, 6, exe);
+                tool.Place = new GamePlace { Family = "steam" };
+                Equal(Kind.Protected, KindOf(tool, false, null, Proc(6, 1, "steam.exe"))); Equal(Kind.Normal, KindOf(tool, false, app(exe), Proc(6, 1, "steam.exe")));
+            }
+            // Ouvert depuis ce navigateur : ce n'est pas forcément un jeu, on demande.
+            Equal(Kind.Protected, KindOf(Proc(7, 6, "inconnu.exe"), false, null, Proc(5, 1, "steam.exe"), Proc(6, 5, "chrome.exe")));
+            Equal(Kind.Normal, KindOf(Proc(7, 6, "inconnu.exe"), false, app("inconnu.exe"), Proc(5, 1, "steam.exe"), Proc(6, 5, "chrome.exe")));
+            // Un simple doute pendant un jeu Steam, ou un programme ouvert à la main : le choix de l'utilisateur compte.
+            Equal(Kind.Normal, KindOf(Proc(7, 6, "discord.exe"), true, app("discord.exe")));
+            Equal(Kind.Normal, KindOf(Proc(7, 6, "inconnu.exe"), false, app("inconnu.exe"), Proc(6, 1, "explorer.exe")));
+        }
+
         private static void Test_enfant_d_un_launcher_protege()
         {
             ProcInfo steam = Proc(5, 1, "steam.exe"), middle = Proc(6, 5, "truc.exe");
@@ -237,9 +274,9 @@ namespace ProcessLight.Tests
             seen = Seen(Seen(new List<ProcInfo>(), epic(), middle()), Proc(7, 6, "inconnu.exe", 2));
             check("plus vieux que son prétendu parent", seen.Last(), Kind.Normal, null);
 
-            // Le choix de l'utilisateur passe toujours avant.
+            // Une règle « Appli » n'y change rien : venu d'un launcher, c'est un jeu.
             seen = Seen(Seen(new List<ProcInfo>(), epic(), middle()), game());
-            Equal(Kind.Normal, Catalog.Classify(seen.Last(), new Rule { Exe = "inconnu.exe" }, false).Kind);
+            Equal(Kind.Protected, Catalog.Classify(seen.Last(), new Rule { Exe = "inconnu.exe" }, false).Kind);
             // Parent retenu mais fermé pendant un jeu Steam : toujours le doute, donc protégé.
             seen = Seen(Seen(new List<ProcInfo>(), Proc(6, 1, "truc.exe")), game());
             Equal(Kind.Protected, Catalog.Classify(seen.Last(), null, true).Kind);
@@ -298,11 +335,11 @@ namespace ProcessLight.Tests
             var steam = new GamePlace { Family = "steam", AppId = 42, Title = "Jeu" };
             Func<string, GamePlace, string, ProcInfo> at = delegate(string name, GamePlace place, string path) { ProcInfo p = Proc(7, 6, name); p.Place = place; p.Path = path; return p; };
             const string elsewhere = @"\Device\HarddiskVolume3\Outils\inconnu.exe";
-            // Rangé avec les jeux : protégé, mais l'utilisateur garde la main.
+            // Rangé avec les jeux : protégé, quelle que soit la règle.
             ProcInfo found = at("inconnu.exe", steam, null);
             Classification c = Catalog.Classify(found, null, false);
-            Equal(Kind.Protected, c.Kind); Equal(true, c.ByPlace); Equal(false, c.Locked);
-            Equal(Kind.Normal, Catalog.Classify(found, new Rule { Exe = "inconnu.exe" }, false).Kind);
+            Equal(Kind.Protected, c.Kind); Equal(true, c.ByPlace);
+            Equal(Kind.Protected, Catalog.Classify(found, new Rule { Exe = "inconnu.exe" }, false).Kind);
             Equal(Kind.Protected, Catalog.Classify(at("inconnu.exe", null, elsewhere), new Rule { Exe = "inconnu.exe", Protected = true }, false).Kind);
             // Rangé ailleurs : aucune protection ne disparaît.
             Equal(Kind.Protected, KindOf(at("cs2.exe", null, elsewhere), false, null));
@@ -344,17 +381,24 @@ namespace ProcessLight.Tests
                 Equal(5151, seen.Single(e => e.Exe == "cs2.exe").AppId); Equal(true, seen.Single(e => e.Exe == "cs2.exe").Locked);
                 Equal(null, engine.Folders.LastError);
 
-                // Reconnu comme jeu : une règle ne l'ouvre pas. Corrigé en appli par l'utilisateur : réglé tout de suite.
-                Equal(false, seen.Single(e => e.Exe == "jeubiblio1.exe").Locked);
+                // Reconnu comme jeu : aucune règle ne l'ouvre, même « Appli », et ça se voit.
                 s.Save(new Rule { Exe = "jeubiblio1.exe", Title = "Essai", Protected = true, MaskValue = 3, AppId = 4242 }); engine.Tick();
                 Equal(t.All, Mask(game));
                 s.Save(new Rule { Exe = "jeubiblio1.exe", Title = "Essai", MaskValue = 3 });
                 seen = engine.Tick();
-                Equal(3UL, Mask(game)); check("jeubiblio2.exe", Kind.Protected, 5151, "Deuxième jeu");
-                Equal(Kind.Normal, seen.Single(e => e.Exe == "jeubiblio1.exe").Kind); Equal(ApplyResult.Applied, seen.Single(e => e.Exe == "jeubiblio1.exe").Applied.Value);
+                Equal(t.All, Mask(game)); Equal(Kind.Protected, seen.Single(e => e.Exe == "jeubiblio1.exe").Kind); Equal(null, seen.Single(e => e.Exe == "jeubiblio1.exe").Applied);
+                Proof useless = Proof.Of(s.Get("jeubiblio1.exe"), seen.Single(e => e.Exe == "jeubiblio1.exe"), null, null, SteamLinkState.Manual, t);
+                Equal(Verdict.Problem, useless.Verdict); Equal("Sans effet", useless.Word); True(useless.Next.Contains("Jeu protégé"), useless.Next);
                 List<Returned> back;
                 engine.Delete(new[] { "jeubiblio1.exe" }, out back);
-                Equal(1, back.Count); Equal(t.All, Mask(game));
+                Equal(0, back.Count); Equal(t.All, Mask(game));
+
+                // Réglé par une version d'avant, encore ouvert : il garde ses cœurs jusqu'à sa fermeture, on ne l'ouvre pas pour les lui rendre.
+                game.ProcessorAffinity = new IntPtr(3);
+                var before = new Originals(s.DataDirectory);
+                before.Add(Snap(game.Id), t.All, 3); before.Save();
+                engine = new Engine(s, t, new Steam(root)); engine.Tick(); engine.Tick();
+                Equal(3UL, Mask(game));
 
                 // Une bibliothèque ajoutée pendant que ProcessLight tourne, puis une liste interdite : le reste marche, et ça se voit.
                 string third = Path.Combine(work, "biblio-3");
@@ -486,18 +530,30 @@ namespace ProcessLight.Tests
             KillAll("Launcher");
         }
 
-        /// <summary>Un launcher rangé avec les jeux, mais choisi par l'utilisateur dans une règle d'avant : il reste réglé.</summary>
-        private static void Test_launcher_choisi_regle_meme_dans_une_bibliotheque()
+        /// <summary>Un jeu désigné comme launcher avec « Autre… » serait ouvert : rangé avec les jeux, il ne l'est plus, même dans une règle d'avant.</summary>
+        private static void Test_launcher_choisi_jamais_ouvert_dans_une_bibliotheque()
         {
             Topology t = Topology.Detect();
             string root = FakeLibraries("steam-launcher"), file = Path.Combine(root, @"steamapps\common\Jeu\lanceurbiblio.exe");
             Manifest(root, 11, "Jeu", "Jeu");
             RuleStore s = Store("launcher-biblio");
-            s.Save(new Rule { Exe = "jeubiblio.exe", Title = "Jeu", Protected = true, MaskValue = 3, LauncherPath = file });
+            var rule = new Rule { Exe = "jeubiblio.exe", Title = "Jeu", Protected = true, MaskValue = 3, LauncherPath = file };
+            s.Save(rule);
             Process launcher = FakeAt(file);
             var engine = new Engine(s, t, new Steam(root));
             Equal(Kind.Protected, engine.Tick().Single(e => e.Exe == "lanceurbiblio.exe").Kind);
-            Equal(3UL, Mask(launcher)); Equal(LauncherState.Applied, engine.LauncherOf("jeubiblio.exe").State);
+            Equal(t.All, Mask(launcher)); Equal(true, engine.IsGameFile(file)); Equal(false, engine.IsGameFile(self)); Equal(LauncherState.IsGame, engine.LauncherOf("jeubiblio.exe").State);
+            Proof proof = Proof.Of(rule, new ProgramEntry { Exe = rule.Exe, Title = rule.Title }, null, engine.LauncherOf("jeubiblio.exe"), SteamLinkState.Manual, t);
+            Equal(Verdict.Problem, proof.Verdict); Equal("Sans effet", proof.Word); True(proof.How.Contains("rangé avec tes jeux"), proof.How);
+            // Et il ne se choisit plus : la page le dit, et garde le launcher d'avant.
+            s.Save(new Rule { Exe = "jeubiblio.exe", Title = "Jeu", Protected = true, MaskValue = 3, Launcher = "epic" });
+            MainWindow ui = Ui(Watching(s, engine, new SteamLink(s, s.DataDirectory, null, () => false, id => false), t), Short("launcher-biblio", new FakePower()));
+            ui.Update(engine.Tick()); Part<RadioButton>(ui, "TabRules").IsChecked = true; ui.Select("jeubiblio.exe");
+            ui.ChooseLauncher(file);
+            True(Part<TextBlock>(ui, "Status").Text.StartsWith("Ce fichier est rangé avec tes jeux"), Part<TextBlock>(ui, "Status").Text); Equal(false, Part<Button>(ui, "Save").IsEnabled);
+            ui.ChooseLauncher(self);
+            Equal(true, Part<Button>(ui, "Save").IsEnabled); // ailleurs, le choix reste libre
+            ui.Window.Close();
             s.Delete("jeubiblio.exe"); engine.Tick();
             Equal(t.All, Mask(launcher));
             KillAll("lanceurbiblio");
@@ -510,20 +566,20 @@ namespace ProcessLight.Tests
             Manifest(root, 12, "Logiciel", "Logiciel");
             RuleStore s = Store("retour-classement");
             var engine = new Engine(s, t, new Steam(root));
-            Process app = FakeAt(Path.Combine(root, @"steamapps\common\Logiciel\logicielretour.exe"));
+            Process app = FakeAt(Path.Combine(root, @"steamapps\common\Logiciel\wallpaper32.exe"));
             MainWindow ui = Ui(Watching(s, engine, new SteamLink(s, s.DataDirectory, null, () => false, id => false), t), Short("retour-classement", new FakePower()));
             Part<CheckBox>(ui, "ShowAll").IsChecked = true;
             ui.Update(engine.Tick());
-            ui.Select("logicielretour.exe");
+            ui.Select("wallpaper32.exe");
             Func<string> mode = () => Part<RadioButton>(ui, "ModeProtected").IsChecked == true ? "jeu" : "appli";
             Equal("jeu", mode());
             Part<RadioButton>(ui, "ModeNormal").IsChecked = true;
-            s.Save(new Rule { Exe = "logicielretour.exe", Title = "Logiciel", MaskValue = 3 });
+            s.Save(new Rule { Exe = "wallpaper32.exe", Title = "Logiciel", MaskValue = 3 });
             ui.Update(engine.Tick());
             Equal("appli", mode()); Equal(3UL, Mask(app));
             Press(Part<Button>(ui, "Delete"));
             Equal("jeu", mode()); Equal(t.All, Mask(app)); Equal("Règle supprimée, cœurs d'origine rendus.", Part<TextBlock>(ui, "Status").Text);
-            KillAll("logicielretour");
+            KillAll("wallpaper32");
             ui.Window.Close();
         }
 
@@ -533,19 +589,32 @@ namespace ProcessLight.Tests
             var s = new RuleStore(Path.Combine(work, "page-biblio"), t);
             var place = new GamePlace { Family = "steam", AppId = 431960, Title = "Wallpaper Engine" };
             var programs = new List<ProgramEntry> { new ProgramEntry { Exe = "wallpaper64.exe", Title = "Wallpaper Engine", Kind = Kind.Protected, ByPlace = true, Place = place, Family = "steam", AppId = 431960, Count = 1, HasWindow = true },
-                new ProgramEntry { Exe = "autre.exe", Title = "Jeu Epic", Kind = Kind.Protected, ByPlace = true, Place = new GamePlace { Family = "epic" }, Family = "epic", Count = 1, HasWindow = true } };
+                new ProgramEntry { Exe = "autre.exe", Title = "Jeu Epic", Kind = Kind.Protected, ByPlace = true, Place = new GamePlace { Family = "epic" }, Family = "epic", Game = true, Count = 1, HasWindow = true } };
             MainWindow ui = Ui(Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, null, () => false, id => false), t), Short("page-biblio", new FakePower()));
             ui.Update(programs);
             Func<string> note = () => Part<TextBlock>(ui, "ModeNote").Text;
             ui.Select("wallpaper64.exe");
             Equal(true, Part<RadioButton>(ui, "ModeProtected").IsChecked); Equal(true, Part<RadioButton>(ui, "ViaSteam").IsChecked);
-            True(note().StartsWith("Il est rangé avec tes jeux Steam") && note().Contains("Si c'est un logiciel, choisis « Appli »"), note());
+            True(note().StartsWith("Il est rangé avec tes jeux Steam") && note().Contains("Si tu veux régler ce logiciel, choisis « Appli »"), note());
             // L'utilisateur corrige : c'est un logiciel.
             Equal(true, Part<RadioButton>(ui, "ModeNormal").IsEnabled);
             Part<RadioButton>(ui, "ModeNormal").IsChecked = true;
             True(!note().Contains("rangé avec"), note());
             ui.Select("autre.exe");
             Equal(true, Part<RadioButton>(ui, "ViaLauncher").IsChecked); True(note().StartsWith("Il est rangé avec tes jeux Epic Games"), note());
+            // Un jeu : « Appli » ne se choisit pas, même si une ancienne règle le dit, et enregistrer en fait un jeu protégé.
+            Equal(false, Part<RadioButton>(ui, "ModeNormal").IsEnabled); True(!note().Contains("choisis « Appli »"), note());
+            s.Save(new Rule { Exe = "autre.exe", Title = "Jeu Epic", MaskValue = 3 });
+            ui.Update(programs); ui.Select("autre.exe");
+            Equal(true, Part<RadioButton>(ui, "ModeProtected").IsChecked); Equal(false, Part<RadioButton>(ui, "ModeNormal").IsEnabled);
+            Equal("Sans effet", Part<TextBlock>(ui, "ProofWord").Text); Equal(true, Part<Button>(ui, "Save").IsEnabled);
+            string games = Path.Combine(work, "import-jeu.json");
+            RuleFile.Export(games, new[] { new Rule { Exe = "autre.exe", Title = "Jeu Epic", MaskValue = 1 }, new Rule { Exe = "wallpaper64.exe", Title = "Wallpaper Engine", MaskValue = 1 } }, t);
+            ui.ShowImport(games);
+            Equal("Jeu Epic refusée, Wallpaper Engine proposée", string.Join(", ", Part<ItemsControl>(ui, "ImportList").Items.Cast<ImportItem>().Select(i => i.Title + (i.Rule == null ? " refusée" : " proposée"))));
+            ui.Select("autre.exe"); Press(Part<Button>(ui, "Save"));
+            Equal(true, s.Get("autre.exe").Protected); Equal("epic", s.Get("autre.exe").Launcher);
+            s.Delete("autre.exe"); ui.Update(programs);
 
             // Une règle pour un « Launcher.exe » sans rapport avec Rockstar s'exporte et se réimporte ; celle d'un vrai launcher reste refusée.
             programs.Add(new ProgramEntry { Exe = "Launcher.exe", Title = "Launcher", Count = 1, HasWindow = true, File = @"D:\Outils\Launcher.exe" });
@@ -3669,7 +3738,7 @@ namespace ProcessLight.Tests
             Equal(false, engine.HasOriginals);
         }
 
-        /// <summary>Une appli née d'un launcher est classée « jeu protégé » dès que sa règle disparaît : elle doit être rendue avant.</summary>
+        /// <summary>Un logiciel connu né d'un launcher est classé « jeu protégé » dès que sa règle disparaît : il doit être rendu avant.</summary>
         private static void Test_coeurs_d_origine_quand_le_classement_change()
         {
             Topology t = Topology.Detect();
@@ -3677,25 +3746,25 @@ namespace ProcessLight.Tests
             RuleStore s;
             Engine engine = Reopen("origine-classement", out s);
             string signal = Path.Combine(work, "signal-k-");
-            Process launcher = Fake(family.Exes[0].TrimEnd('*') + ".exe", "--lancer-quand \"" + signal + "\" \"" + Copy("outil.exe") + "\" 20");
+            Process launcher = Fake(family.Exes[0].TrimEnd('*') + ".exe", "--lancer-quand \"" + signal + "\" \"" + Copy("wallpaper32.exe") + "\" 20");
             File.WriteAllText(signal + 1, "");
-            Process tool = WaitFor("outil", 1);
-            Func<Kind> kind = () => engine.Tick().Single(e => e.Exe == "outil.exe").Kind;
+            Process tool = WaitFor("wallpaper32", 1);
+            Func<Kind> kind = () => engine.Tick().Single(e => e.Exe == "wallpaper32.exe").Kind;
             Equal(Kind.Protected, kind());
-            s.Save(new Rule { Exe = "outil.exe", Title = "Outil", MaskValue = 3 });
+            s.Save(new Rule { Exe = "wallpaper32.exe", Title = "Outil", MaskValue = 3 });
             Equal(Kind.Normal, kind()); Equal(3UL, Mask(tool));
-            s.Delete("outil.exe");
+            s.Delete("wallpaper32.exe");
             Equal(Kind.Protected, kind()); Equal(t.All, Mask(tool));
 
             // L'utilisateur corrige : c'est bien un jeu. ProcessLight ne l'ouvre plus, ni maintenant ni à la suppression.
-            s.Save(new Rule { Exe = "outil.exe", Title = "Outil", MaskValue = 3 });
+            s.Save(new Rule { Exe = "wallpaper32.exe", Title = "Outil", MaskValue = 3 });
             Equal(Kind.Normal, kind()); Equal(3UL, Mask(tool));
-            s.Save(new Rule { Exe = "outil.exe", Title = "Outil", MaskValue = 0xC, Protected = true, Launcher = family.Id });
+            s.Save(new Rule { Exe = "wallpaper32.exe", Title = "Outil", MaskValue = 0xC, Protected = true, Launcher = family.Id });
             Equal(Kind.Protected, kind()); Equal(3UL, Mask(tool));
             engine = Reopen("origine-classement", out s);
-            s.Delete("outil.exe");
+            s.Delete("wallpaper32.exe");
             Equal(Kind.Protected, kind()); Equal(3UL, Mask(tool));
-            KillAll("outil"); launcher.Kill();
+            KillAll("wallpaper32"); launcher.Kill();
         }
 
         private static void Test_message_de_suppression_dit_ce_qui_a_ete_rendu()
@@ -4538,8 +4607,10 @@ namespace ProcessLight.Tests
             store.Save(new Rule { Exe = "EscapeFromTarkov.exe", Title = "Escape from Tarkov", Protected = true, MaskValue = t.WithoutCore0, Launcher = "bsg" });
             ui.Window.Height = 860;
             ui.Select("steam.exe"); ui.Update(programs); Capture(ui, folder, "5-launcher");
-            var found = new ProgramEntry { Exe = "jeuinconnu.exe", Title = "Jeu d'essai 2026", Kind = Kind.Protected, ByPlace = true, Place = new GamePlace { Family = "steam", AppId = 4242, Title = "Jeu d'essai 2026" }, Family = "steam", AppId = 4242, Count = 1, HasWindow = true, Cpu = 12 };
+            var found = new ProgramEntry { Exe = "jeuinconnu.exe", Title = "Jeu d'essai 2026", Kind = Kind.Protected, ByPlace = true, Place = new GamePlace { Family = "steam", AppId = 4242, Title = "Jeu d'essai 2026" }, Family = "steam", Game = true, AppId = 4242, Count = 1, HasWindow = true, Cpu = 12 };
             programs.Add(found); ui.Update(programs); ui.Select("jeuinconnu.exe"); ui.Update(programs); Capture(ui, folder, "4-jeu-reconnu-par-son-dossier");
+            store.Save(new Rule { Exe = found.Exe, Title = found.Title, MaskValue = t.WithoutCore0 }); ui.Update(programs); ui.Select(found.Exe); Capture(ui, folder, "4-jeu-ancienne-regle-appli");
+            store.Delete(found.Exe);
             programs.Remove(found); ui.Update(programs); ui.Select("steam.exe"); ui.Update(programs);
             Part<RadioButton>(ui, "TabRules").IsChecked = true; Capture(ui, folder, "7-regles");
             string laptop = Path.Combine(work, "Règles du portable.json");

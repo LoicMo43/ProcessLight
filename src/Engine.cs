@@ -23,6 +23,8 @@ namespace ProcessLight
         public GamePlace Place;
         /// <summary>Protégé seulement à cause de son dossier.</summary>
         public bool ByPlace;
+        /// <summary>Au moins un de ses processus est un jeu, quoi que dise la règle : « Appli » ne peut pas être choisi.</summary>
+        public bool Game;
         /// <summary>Où il se trouve, quand son nom ne suffit pas à le désigner (Catalog.IsVague) ; sinon null.</summary>
         public string File;
         /// <summary>Résultat de la règle sur une appli ordinaire ouverte ; null si rien n'a été tenté.</summary>
@@ -36,7 +38,12 @@ namespace ProcessLight
         public DateTime Started;
     }
 
-    public enum LauncherState { Closed, Applied, Denied, Overridden, UsedByOtherGame }
+    public enum LauncherState
+    {
+        Closed, Applied, Denied, Overridden, UsedByOtherGame,
+        /// <summary>Ouvert, mais c'est un jeu pour ProcessLight, qui ne l'ouvre donc pas pour le régler.</summary>
+        IsGame
+    }
 
     public sealed class LauncherStatus
     {
@@ -203,6 +210,14 @@ namespace ProcessLight
             return open ?? Files.Find(rule.Launcher);
         }
 
+        /// <summary>Ce fichier est rangé avec les jeux, et ce n'est pas un logiciel connu : ProcessLight ne l'ouvrirait pas.</summary>
+        public bool IsGameFile(string file)
+        {
+            if (Catalog.IsSoftware(Path.GetFileName(file))) return false;
+            string folder = NtPath.Of(Path.GetDirectoryName(file));
+            lock (gate) return folder != null && Folders.Find(folder + Path.GetFileName(file), 0) != null;
+        }
+
         /// <summary>Un launcher ouvre souvent d'autres programmes à lui : ses assistants connus ne comptent pas, et c'est le premier ouvert des autres qu'il faudra rouvrir.</summary>
         private static string FirstOpen(Rule rule, IEnumerable<ProcInfo> opened) { return opened.Where(p => p.Path != null && Catalog.Family(rule.Launcher).Opens(p.Name)).OrderBy(p => p.CreateTime).Select(p => NtPath.ToDos(p.Path)).FirstOrDefault(f => f != null); }
 
@@ -293,6 +308,7 @@ namespace ProcessLight
                 Classification c = Catalog.Classify(p, homonym ? null : rule, steamApp != 0);
                 p.Kind = c.Kind;
                 p.ByPlace = c.ByPlace;
+                p.Game = c.Game;
                 if (c.Kind == Kind.Untouchable || homonym) continue; // un autre « Launcher.exe » que celui de la règle : rien à montrer ici
 
                 ProgramEntry e;
@@ -302,6 +318,7 @@ namespace ProcessLight
                 if (c.Kind == Kind.Protected) { e.ByPlace = c.ByPlace && (e.ByPlace || e.Kind != Kind.Protected); e.Kind = Kind.Protected; }
                 else if (e.Kind == Kind.Launcher) e.Kind = c.Kind;
                 e.Locked = c.Locked && (first || e.Locked);
+                e.Game |= c.Game;
                 e.Place = GamePlace.Common(e.Place, p.Place);
                 if (e.File == null && p.Path != null && c.Kind != Kind.Launcher && Catalog.IsVague(p.Name)) e.File = NtPath.ToDos(p.Path);
                 DateTime started = DateTime.FromFileTime(p.CreateTime);
@@ -371,12 +388,12 @@ namespace ProcessLight
                 if (own != null && !own.Covers(p)) own = null;
                 Rule owner = owners.Values.Where(r => r.Launches(p)).OrderBy(r => string.IsNullOrEmpty(r.LauncherPath) ? 0 : 1).FirstOrDefault();
                 Rule rule = owner ?? (own != null && !own.Protected && !store.Outdated(own) ? own : null);
-                // Un launcher choisi par l'utilisateur est réglé même s'il est rangé avec les jeux ; une règle d'appli ne vaut pas pour un launcher.
-                Kind kind = owner != null && p.ByPlace ? Kind.Normal : p.Kind;
+                // Un launcher choisi par l'utilisateur, si c'est un logiciel connu rangé avec les jeux, est réglé quand même ; une règle d'appli ne vaut pas pour un launcher.
+                Kind kind = owner != null && p.ByPlace && !p.Game ? Kind.Normal : p.Kind;
                 ProgramEntry e;
                 entries.TryGetValue(p.Name, out e);
                 if (rule == null) GiveBack(p, own);
-                else if ((owner != null || kind == Kind.Normal) && Affinity.Allowed(p.Name, kind, p.Path))
+                else if (!p.Game && (owner != null || kind == Kind.Normal) && Affinity.Allowed(p.Name, kind, p.Path))
                     targets.Add(new Target { P = p, Kind = kind, Entry = e, Rule = rule, Launcher = owner == null ? null : owner.LauncherKey, Mask = topology.Clamp(rule.MaskValue) });
                 else tracked.Remove(Id(p));
             }
@@ -430,6 +447,11 @@ namespace ProcessLight
                     status.Unlocked = opened.Any(p => Locks.MaskOf(p) == 0 && p.CreateTime > Locks.Since(wanted));
                 }
                 if (status.Held != 0 && status.Held != wanted) { status.State = LauncherState.UsedByOtherGame; status.OtherGame = status.Held == owned && owner.Locks ? owner.Title : null; }
+                else if (done == null && opened.Any(p => p.Game))
+                {
+                    status.State = status.Held == 0 ? LauncherState.IsGame : LauncherState.Applied;
+                    if (status.Held != 0) { status.Masks.Add(status.Held); status.ReadAt = DateTime.Now; } // relu dans le groupe, sans l'ouvrir
+                }
                 else if (done == null && r.Locks) status.State = LauncherState.Closed; // son raccourci le prendra pour lui
                 else if (owned != wanted) { status.State = LauncherState.UsedByOtherGame; status.OtherGame = owner.Title; }
                 else if (done == null) status.State = LauncherState.Closed;
@@ -515,9 +537,9 @@ namespace ProcessLight
             tracked.Remove(id);
             // Sans note, un programme qui a pourtant les cœurs de la règle les tient d'un raccourci, parce que Windows refusait.
             if (note == null && (t == null || t.Result != ApplyResult.Applied)) return;
-            if (own != null && own.Protected)
+            if (p.Game || (own != null && own.Protected))
             {
-                // L'utilisateur dit maintenant que c'est un jeu protégé : on ne l'ouvre plus, même pour ça.
+                // L'utilisateur dit maintenant que c'est un jeu protégé, ou une version d'avant l'a réglé comme une appli : on ne l'ouvre plus, même pour ça.
                 if (note != null) originals.Protect(note);
                 return;
             }

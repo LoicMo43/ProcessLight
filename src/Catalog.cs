@@ -52,8 +52,10 @@ namespace ProcessLight
         public string Family;
         /// <summary>Vrai si l'utilisateur ne peut pas changer ce classement.</summary>
         public bool Locked;
-        /// <summary>Protégé seulement à cause de son dossier, qui contient aussi des logiciels.</summary>
+        /// <summary>Protégé seulement à cause de son dossier.</summary>
         public bool ByPlace;
+        /// <summary>C'est un jeu, quoi que dise la règle : aucun réglage ne le fait ouvrir par ProcessLight.</summary>
+        public bool Game;
     }
 
     /// <summary>Décide, à partir des noms, des liens de parenté et des dossiers uniquement, à quoi ProcessLight a le droit de toucher.</summary>
@@ -94,7 +96,19 @@ namespace ProcessLight
         private static readonly string[] AntiCheats =
         {
             "EasyAntiCheat*", "start_protected_game", "BEService*", "BELauncher*", "EscapeFromTarkov_BE", "faceit*",
-            "vgc", "vgm", "vgtray", "EAAntiCheat*", "ESEA*", "GameGuard*", "GameMon*", "PnkBstr*", "ACE-*"
+            "vgc", "vgm", "vgtray", "EAAntiCheat*", "ESEA*", "GameGuard*", "GameMon*", "PnkBstr*", "ACE-*",
+            "SGuard*", "AntiCheatExpert*", "denuvo-anti-cheat*", "EQU8*", "*.equ8"
+        };
+
+        /// <summary>
+        /// Logiciels que Steam range avec les jeux, ou qu'un launcher ouvre : eux seuls peuvent y être réglés comme des applis.
+        /// Dans le doute, un programme n'est pas ajouté ici : ProcessLight ouvrirait un jeu.
+        /// </summary>
+        private static readonly string[] Software =
+        {
+            "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "Discord", "Spotify",
+            "wallpaper32", "wallpaper64", "obs32", "obs64", "LosslessScaling", "Soundpad", "RTSS", "MSIAfterburner",
+            "vrserver", "vrmonitor", "vrcompositor", "blender", "krita", "Aseprite"
         };
 
         private static readonly string[] WindowsCore =
@@ -132,6 +146,7 @@ namespace ProcessLight
         public static LauncherFamily Family(string id) { return Families.FirstOrDefault(f => f.Id == id); }
         public static KnownGame FindGame(string exe) { return Games.FirstOrDefault(g => Matches(BaseName(exe), g.Prefix)); }
         public static bool IsAntiCheat(string exe) { return MatchesAny(exe, AntiCheats); }
+        public static bool IsSoftware(string exe) { return MatchesAny(exe, Software); }
         public static bool IsUntouchable(string exe) { return MatchesAny(exe, AntiCheats) || MatchesAny(exe, WindowsCore); }
         public static bool IsLauncher(string exe, string path = null) { return FamilyOf(exe, path) != null || BaseName(exe).Equals("explorer", StringComparison.OrdinalIgnoreCase); }
 
@@ -152,7 +167,7 @@ namespace ProcessLight
         }
 
         /// <param name="p">Programme déjà relié à ses parents (ProcessScanner.Link). Son dossier, s'il est connu, peut ajouter une protection, jamais en retirer.</param>
-        /// <param name="rule">Règle déjà enregistrée pour ce programme, ou null.</param>
+        /// <param name="rule">Règle déjà enregistrée pour ce programme, ou null. Elle ne compte pas pour un jeu : lancé par un launcher ou un anticheat, ou rangé avec les jeux.</param>
         /// <param name="steamGameRunning">Steam signale un jeu en cours.</param>
         public static Classification Classify(ProcInfo p, Rule rule, bool steamGameRunning)
         {
@@ -160,10 +175,12 @@ namespace ProcessLight
             if (IsUntouchable(p.Name)) { result.Kind = Kind.Untouchable; result.Locked = true; return result; }
             if (IsLauncher(p.Name, p.Path)) { result.Kind = Kind.Launcher; result.Locked = true; return result; }
 
-            bool gameParent;
-            Ancestry(p, out gameParent, out result.Family);
+            bool gameParent, sure;
+            Ancestry(p, out gameParent, out sure, out result.Family);
 
-            if (FindGame(p.Name) != null) { result.Kind = Kind.Protected; result.Locked = true; return result; }
+            if (FindGame(p.Name) != null) { result.Kind = Kind.Protected; result.Locked = result.Game = true; return result; }
+            result.Game = !IsSoftware(p.Name) && (sure || p.Place != null);
+            if (result.Game) { result.Kind = Kind.Protected; result.ByPlace = !gameParent; return result; }
             if (rule != null) { result.Kind = rule.Protected ? Kind.Protected : Kind.Normal; return result; }
 
             // Dans le doute (parent disparu pendant qu'un jeu Steam tourne), on considère que c'est un jeu.
@@ -174,18 +191,20 @@ namespace ProcessLight
         }
 
         /// <summary>Remonte les parents, ouverts ou retenus après leur fermeture, jusqu'au premier launcher.</summary>
-        private static void Ancestry(ProcInfo p, out bool gameParent, out string family)
+        /// <param name="sure">Aucun logiciel connu entre les deux : ce qu'un navigateur ouvre n'est pas forcément un jeu, même s'il vient d'un launcher.</param>
+        private static void Ancestry(ProcInfo p, out bool gameParent, out bool sure, out string family)
         {
-            gameParent = false; family = null;
+            bool direct = true;
+            gameParent = sure = false; family = null;
             ProcInfo parent = p.Parent;
             for (int depth = 0; depth < 32 && parent != null; depth++, parent = parent.Parent)
             {
                 string name = BaseName(parent.Name);
                 if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return;
-                if (IsAntiCheat(parent.Name) || FindGame(parent.Name) != null) gameParent = true;
+                if (IsAntiCheat(parent.Name) || FindGame(parent.Name) != null || IsLauncher(parent.Name)) { gameParent = true; sure |= direct; }
+                if (IsSoftware(parent.Name)) direct = false;
                 if (IsLauncher(parent.Name))
                 {
-                    gameParent = true;
                     LauncherFamily found = FamilyOf(parent.Name, parent.Path);
                     if (found != null) { family = found.Id; return; }
                     // Un « Launcher.exe » d'un autre programme : ce qu'il démarre reste protégé, mais le launcher à nommer est plus haut.
@@ -202,6 +221,7 @@ namespace ProcessLight
 
         private static bool Matches(string name, string pattern)
         {
+            if (pattern.StartsWith("*")) return name.EndsWith(pattern.Substring(1), StringComparison.OrdinalIgnoreCase);
             if (pattern.EndsWith("*")) return name.StartsWith(pattern.Substring(0, pattern.Length - 1), StringComparison.OrdinalIgnoreCase);
             return name.Equals(pattern, StringComparison.OrdinalIgnoreCase);
         }

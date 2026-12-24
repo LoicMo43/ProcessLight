@@ -40,7 +40,7 @@ namespace ProcessLight
         public static ApplyResult Apply(ProcInfo process, Kind kind, ulong mask, out ulong previous)
         {
             previous = 0;
-            if (!Allowed(process.Name, kind, process.Path))
+            if (process.Game || !Allowed(process.Name, kind, process.Path))
                 throw new InvalidOperationException("ProcessLight ne modifie jamais ce programme : " + process.Name);
 
             IntPtr handle = OpenProcess(ProcessSetInformation | ProcessQueryLimitedInformation, false, process.Pid);
@@ -66,7 +66,7 @@ namespace ProcessLight
         public static ApplyResult Read(ProcInfo process, Kind kind, out ulong mask)
         {
             mask = 0;
-            if (!Allowed(process.Name, kind, process.Path)) throw new InvalidOperationException("ProcessLight n'ouvre jamais ce programme : " + process.Name);
+            if (process.Game || !Allowed(process.Name, kind, process.Path)) throw new InvalidOperationException("ProcessLight n'ouvre jamais ce programme : " + process.Name);
             IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, process.Pid);
             if (handle == IntPtr.Zero) return Marshal.GetLastWin32Error() == ErrorInvalidParameter ? ApplyResult.Gone : ApplyResult.Denied;
             try

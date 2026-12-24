@@ -93,20 +93,21 @@ namespace ProcessLight
 
         /// <summary>Ce que l'import ferait, règle par règle. Ne modifie rien.</summary>
         /// <param name="seenAsGame">Ce programme est ouvert et classé « jeu protégé » sur ce PC.</param>
-        public List<ImportItem> Plan(RuleStore store, Topology topology, Func<string, bool> seenAsGame)
+        /// <param name="isGame">C'est en plus un jeu à coup sûr (ProgramEntry.Game) : une règle d'appli est refusée.</param>
+        public List<ImportItem> Plan(RuleStore store, Topology topology, Func<string, bool> seenAsGame, Func<string, bool> isGame = null)
         {
             Topology origin = Origin;
             // Un programme n'a qu'une règle : en cas de doublon, la plus récente.
             return Rules.Where(r => r != null).OrderByDescending(r => r.Updated).GroupBy(r => r.Exe ?? "", StringComparer.OrdinalIgnoreCase)
-                .Select(g => Compare(g.First().Copy(), origin, store, topology, seenAsGame))
+                .Select(g => Compare(g.First().Copy(), origin, store, topology, seenAsGame, isGame ?? (exe => false)))
                 .OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
-        private static ImportItem Compare(Rule rule, Topology origin, RuleStore store, Topology topology, Func<string, bool> seenAsGame)
+        private static ImportItem Compare(Rule rule, Topology origin, RuleStore store, Topology topology, Func<string, bool> seenAsGame, Func<string, bool> isGame)
         {
             rule.LauncherPath = Swap(rule.LauncherPath, HomeToken, Home);
             rule.File = Swap(rule.File, HomeToken, Home);
-            string refusal = Refusal(rule);
+            string refusal = Refusal(rule) ?? (!rule.Protected && Catalog.FindGame(rule.Exe) == null && isGame(rule.Exe) ? "c'est un jeu sur ce PC, et ce fichier le règle comme une appli" : null);
             if (refusal != null)
             {
                 string name = string.IsNullOrWhiteSpace(rule.Exe) ? "Programme sans nom" : rule.Exe;

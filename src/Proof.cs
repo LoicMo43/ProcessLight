@@ -72,6 +72,7 @@ namespace ProcessLight
                 Proof seen = rule.UsesSteam ? null : OfLauncher(rule, entry, null, launcher, wanted);
                 return seen != null && seen.Verdict == Verdict.Problem ? seen : Wait("Inconnu", "Trace du dernier lancement illisible", last.Unreadable);
             }
+            if (!rule.Protected && entry.Game) return Problem("Sans effet", Nothing, "C'est un jeu : ProcessLight ne l'ouvre pas pour régler ses cœurs", "Enregistre sa règle en " + Quote("Jeu protégé") + ", ou supprime-la.");
             return !rule.Protected ? OfApp(entry, wanted) : rule.UsesSteam ? OfSteam(rule, entry, last, steam, wanted, topology.All) : OfLauncher(rule, entry, last, launcher, wanted);
         }
 
@@ -146,6 +147,8 @@ namespace ProcessLight
             bool lastWasRight = !open && last != null && played.Verdict == Verdict.Same;
             string late = name + " était déjà ouvert quand tu as demandé le verrou, qui ne se pose qu'à l'ouverture. " + Reopen(rule);
 
+            if (launcher != null && launcher.State == LauncherState.IsGame)
+                return Problem("Sans effet", Nothing, name + " est rangé avec tes jeux, ou ouvert par un autre launcher : ProcessLight ne l'ouvre pas", rule.Locks ? Reopen(rule) : "Choisis plutôt Steam ou le launcher habituel de ce jeu.");
             if (launcher == null || launcher.Masks.Count == 0)
             {
                 if (open) return Wait(Nothing, "Aucune trace pour le jeu ouvert", rule.Locks ? Reopen(rule) : "Relance-le depuis " + name + " pendant que ProcessLight tourne.");

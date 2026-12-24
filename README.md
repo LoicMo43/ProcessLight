@@ -142,7 +142,7 @@ gh attestation verify ProcessLight.exe --repo LoicMo43/ProcessLight
 - Sur internet, il lit seulement la dernière version publiée sur GitHub. Il n'envoie rien sur ton PC, tes jeux ou tes règles.
 - Dans Steam, ProcessLight ne modifie que les options de lancement des jeux qui ont une règle, et seulement quand Steam est fermé. Avant chaque modification, il copie le fichier dans `%APPDATA%\ProcessLight\sauvegarde-steam`.
 - Dans Windows, ProcessLight ne modifie que deux réglages : son démarrage avec Windows, avec le bouton de **Réglages**, et les threads courts, seulement quand tu cliques sur **Appliquer** ou **Remettre l'origine**, que tu utilises ses raccourcis ou que tu remets tout comme avant.
-- Un seul fichier du code ouvre d'autres programmes, `src\Affinity.cs`, et il refuse les jeux et anticheats connus.
+- Un seul fichier du code ouvre d'autres programmes, `src\Affinity.cs`, et il refuse les anticheats connus et tout programme reconnu comme un jeu, même si sa règle dit « Appli ».
 - Le verrou, si tu l'actives, démarre le jeu à la place de Steam, ou le launcher à la place de son icône habituelle, et n'agit que sur lui-même. Il n'ouvre ni ne modifie le jeu ensuite. Pour un launcher, ProcessLight garde seulement le droit de lire la liste des programmes du groupe.
 - Un anticheat peut toujours voir que le jeu tourne sur moins de cœurs. Aucun éditeur d'anticheat ne garantit officiellement que c'est accepté.
 
@@ -156,8 +156,10 @@ Un programme est classé « Jeu protégé » dans un de ces trois cas :
 
 EA, Battle.net, Rockstar, Riot, BSG et Xbox n'ont pas de liste que ProcessLight puisse lire à coup sûr. Leurs jeux qu'il ne connaît pas ne sont reconnus que s'il a vu leur launcher ouvert. Sinon, choisis « Jeu protégé » toi-même avant d'enregistrer.
 
-- Les dossiers de jeux contiennent aussi des logiciels. Si c'en est un, choisis « Appli » avant d'enregistrer : ton choix est gardé.
-- Une règle déjà enregistrée garde son type, quel que soit le dossier.
+- Pour un jeu reconnu, « Appli » ne se choisit pas. Une ancienne règle « Appli » n'a plus d'effet sur lui : sa page affiche « Sans effet » et propose de l'enregistrer en « Jeu protégé ». S'il était déjà réglé et ouvert, il garde ses cœurs jusqu'à sa fermeture.
+- Les dossiers de jeux contiennent aussi des logiciels, et un launcher peut ouvrir un navigateur. « Appli » reste possible pour ceux que ProcessLight connaît : navigateurs, Discord, Spotify, OBS, Wallpaper Engine, Lossless Scaling, SteamVR, Blender, etc. (liste `Software` dans `src\Catalog.cs`). Un autre logiciel rangé avec les jeux est traité comme un jeu.
+- Un fichier rangé avec les jeux ne peut pas être choisi comme launcher avec « Autre… ».
+- Pendant qu'un jeu Steam tourne, un programme dont ProcessLight n'a pas vu l'origine est aussi classé « Jeu protégé ». Ce n'est qu'un doute : tu peux choisir « Appli ».
 - Beaucoup de programmes s'appellent `Launcher.exe`. Il n'est pris pour celui de Rockstar que dans le dossier `Rockstar Games\Launcher`. Ailleurs, c'est un programme comme un autre, et sa règle ne vaut que pour celui de ce dossier.
 
 ## Est-ce que ça marche vraiment ?
