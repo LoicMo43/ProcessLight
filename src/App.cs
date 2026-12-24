@@ -16,8 +16,8 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyTitle("ProcessLight")]
 [assembly: AssemblyProduct("ProcessLight")]
 [assembly: AssemblyDescription("Affinité des cœurs par programme")]
-[assembly: AssemblyVersion("1.5.4.0")]
-[assembly: AssemblyFileVersion("1.5.4.0")]
+[assembly: AssemblyVersion("1.5.5.0")]
+[assembly: AssemblyFileVersion("1.5.5.0")]
 
 namespace ProcessLight
 {
