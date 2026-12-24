@@ -95,6 +95,8 @@ namespace ProcessLight
         private string statusOverride;
         /// <summary>La règle que montre le message de confirmation ; null sans message.</summary>
         private Rule asking;
+        /// <summary>Ce message demande de supprimer cette règle, pas de l'enregistrer.</summary>
+        private bool askingDelete;
         /// <summary>Un launcher met quelques secondes à se montrer : d'ici là, un second clic l'ouvrirait deux fois.</summary>
         private DateTime openAgain;
         /// <summary>Contenu du fichier affiché à droite, en attente d'une décision.</summary>
@@ -472,8 +474,8 @@ namespace ProcessLight
 
             save.Click += delegate { Guard(AskSave); };
             askCancel.Click += delegate { CloseAsk(); };
-            askConfirm.Click += delegate { Guard(ConfirmSave); };
-            delete.Click += delegate { Guard(DeleteRule); };
+            askConfirm.Click += delegate { Guard(ConfirmAsk); };
+            delete.Click += delegate { Guard(AskDelete); };
             copyLine.Click += delegate { Guard(delegate { Clipboard.SetText(steamLine.Text); Say("Ligne copiée. Colle-la dans les options de lancement du jeu."); }); };
             openSteam.Click += delegate { Guard(delegate { Process.Start("steam://gameproperties/" + current.AppId); }); };
             restartSteam.Click += delegate { RestartSteam(Say, RefreshDetail); };
@@ -696,7 +698,7 @@ namespace ProcessLight
             }
             bool blocked = current.Kind == Kind.Launcher;
             // Un autre programme, ou d'autres choix : le message ne dit plus ce qui est à l'écran.
-            if (asking != null && (blocked || !Same(asking.Exe, selected) || Dirty(asking))) CloseAsk();
+            if (asking != null && (blocked || !Same(asking.Exe, selected) || (askingDelete ? rule == null : Dirty(asking)))) CloseAsk();
             bool saved = rule != null && rule.Protected && pendingProtected;
 
             ShowPane(detailPane);
@@ -898,29 +900,52 @@ namespace ProcessLight
             };
         }
 
-        /// <summary>Montre ce qui va changer. Rien n'est enregistré avant ConfirmSave : un clic distrait ne doit pas régler un jeu.</summary>
+        /// <summary>Montre ce qui va changer. Rien n'est enregistré avant ConfirmAsk : un clic distrait ne doit pas régler un jeu.</summary>
         private void AskSave()
         {
             Rule old = store.Get(selected), rule = Wanted();
-            string before = old == null ? "Aucune règle" : RuleFile.Summary(old, store, topology), after = RuleFile.Summary(rule, store, topology);
-            askTitle.Text = (old == null ? "Ajouter une règle pour " : "Changer la règle de ") + Proof.Quote(current.Title) + " ?";
+            string before = old == null ? NoRule : RuleFile.Summary(old, store, topology), after = RuleFile.Summary(rule, store, topology);
+            askingDelete = false;
+            Ask(rule, old == null ? "Ajouter une règle pour " : "Changer la règle de ", before, before != after ? after : "Mêmes cœurs, autre launcher : " + (rule.LauncherPath ?? rule.LauncherName),
+                !rule.Protected ? "Le réglage s'appliquera tout de suite."
+                : "Le réglage s'appliquera au prochain lancement du jeu." + (ByLauncher && rule.UsesSteam ? " Tu n'as pas choisi son launcher : ProcessLight le traitera comme un jeu lancé par Steam." : ""),
+                old == null ? "Ajouter la règle" : "Changer la règle");
+        }
+
+        /// <summary>Montre la règle qui va disparaître. Rien n'est supprimé avant ConfirmAsk.</summary>
+        private void AskDelete()
+        {
+            Rule rule = store.Get(selected);
+            if (rule == null) return;
+            askingDelete = true;
+            Ask(rule, "Supprimer la règle de ", RuleFile.Summary(rule, store, topology), NoRule,
+                rule.Protected ? "Ce jeu ne sera plus réglé à partir de son prochain lancement."
+                : current.Count > 0 ? "Ce programme retrouvera tout de suite ses cœurs d'origine." : "Ce programme ne sera plus réglé à son ouverture.",
+                "Supprimer la règle");
+        }
+
+        private const string NoRule = "Aucune règle";
+
+        private void Ask(Rule rule, string title, string before, string after, string note, string confirm)
+        {
+            askTitle.Text = title + Proof.Quote(current.Title) + " ?";
             askExe.Text = current.Exe;
             askBefore.Text = before;
-            askAfter.Text = before != after ? after : "Mêmes cœurs, autre launcher : " + (rule.LauncherPath ?? rule.LauncherName);
-            askNote.Text = !rule.Protected ? "Le réglage s'appliquera tout de suite."
-                : "Le réglage s'appliquera au prochain lancement du jeu." + (ByLauncher && rule.UsesSteam ? " Tu n'as pas choisi son launcher : ProcessLight le traitera comme un jeu lancé par Steam." : "");
-            askConfirm.Content = old == null ? "Ajouter la règle" : "Changer la règle";
+            askAfter.Text = after;
+            askNote.Text = note;
+            askConfirm.Content = confirm;
             AutomationProperties.SetHelpText(askCancel, askTitle.Text);
             asking = rule;
             askPane.Visibility = Visibility.Visible;
             askCancel.Focus(); // Entrée ou Espace par réflexe : rien ne change
         }
 
-        private void ConfirmSave()
+        private void ConfirmAsk()
         {
             if (asking == null) return;
             CloseAsk();
-            SaveRule(Wanted()); // les mêmes choix, sinon RefreshDetail aurait fermé le message ; son numéro Steam a pu être trouvé entre-temps
+            if (askingDelete) DeleteRule();
+            else SaveRule(Wanted()); // les mêmes choix, sinon RefreshDetail aurait fermé le message ; son numéro Steam a pu être trouvé entre-temps
         }
 
         private void CloseAsk()
@@ -928,7 +953,7 @@ namespace ProcessLight
             if (asking == null) return;
             asking = null;
             askPane.Visibility = Visibility.Collapsed;
-            save.Focus();
+            (askingDelete ? delete : save).Focus();
         }
 
         private void SaveRule(Rule rule)

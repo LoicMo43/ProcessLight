@@ -259,7 +259,7 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 
 ### Supprimer une seule règle
 
-C'est sans risque, même si Steam est ouvert. Une appli ouverte retrouve les cœurs qu'elle avait avant la règle, même si ProcessLight a été relancé ou mis à jour depuis. S'il ne les connaît pas, il lui rend tous les cœurs.
+Sur sa page, clique sur **Supprimer la règle**, puis confirme : rien ne part avant. C'est sans risque, même si Steam est ouvert. Une appli ouverte retrouve les cœurs qu'elle avait avant la règle, même si ProcessLight a été relancé ou mis à jour depuis. S'il ne les connaît pas, il lui rend tous les cœurs.
 
 Les fichiers de la règle partent avec elle : la trace du dernier lancement, son raccourci sur le Bureau, l'icône gardée pour une appli, l'emplacement du launcher et `ProcessLight.Verrou.exe` si aucune autre règle ne s'en sert, et ce qui était noté sur ses programmes. Ceux que les versions d'avant laissaient sont effacés aussi, à l'ouverture de ProcessLight.
 

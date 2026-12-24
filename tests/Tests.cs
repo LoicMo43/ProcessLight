@@ -595,7 +595,7 @@ namespace ProcessLight.Tests
             s.Save(new Rule { Exe = "wallpaper32.exe", Title = "Logiciel", MaskValue = 3 });
             ui.Update(engine.Tick());
             Equal("appli", mode()); Equal(3UL, Mask(app));
-            Press(Part<Button>(ui, "Delete"));
+            DeleteRule(ui);
             Equal("jeu", mode()); Equal(t.All, Mask(app)); Equal("Règle supprimée, cœurs d'origine rendus.", Part<TextBlock>(ui, "Status").Text);
             KillAll("wallpaper32");
             ui.Window.Close();
@@ -1059,7 +1059,7 @@ namespace ProcessLight.Tests
                 s.Save(new Rule { Exe = "cs2.exe", Title = "Counter-Strike 2", Protected = true, MaskValue = 3, AppId = 730 }); link.Sync();
                 open = true;
                 Part<RadioButton>(ui, "TabRules").IsChecked = true; ui.Update(new List<ProgramEntry>()); ui.Select("cs2.exe");
-                Press(Part<Button>(ui, "Delete"));
+                DeleteRule(ui);
                 return Part<TextBlock>(ui, "Status").Text;
             };
             Equal("Règle supprimée. ProcessLight nettoiera Steam dès qu'il sera fermé, puis effacera son dernier fichier.", delete(true));
@@ -1977,7 +1977,7 @@ namespace ProcessLight.Tests
             Part<RadioButton>(ui, "ViaSteam").IsChecked = true; Equal(true, shown()); Equal(false, save.IsEnabled);
             preset("Tous"); Equal(false, shown()); record(); Equal(false, s.Get("cs2.exe").CoreLock); Equal(false, save.IsEnabled);
             preset("Sans SMT"); Equal(true, option.IsChecked); record(); Equal(true, s.Get("cs2.exe").Locks);
-            Press(Part<Button>(ui, "Delete")); ui.Update(programs); ui.Select("cs2.exe"); preset("Sans cœur 0"); Equal(false, option.IsChecked);
+            DeleteRule(ui); ui.Update(programs); ui.Select("cs2.exe"); preset("Sans cœur 0"); Equal(false, option.IsChecked);
             ui.Window.Close();
         }
 
@@ -2065,6 +2065,42 @@ namespace ProcessLight.Tests
             b.Ui.Window.Close();
         }
 
+        private static void Test_regle_supprimee_seulement_apres_confirmation()
+        {
+            var b = new AskBench("confirmer-suppression");
+            b.Store.Save(new Rule { Exe = "PioneerGame.exe", Title = "ARC Raiders", Protected = true, MaskValue = b.T.WithoutSmt, AppId = 1808500 });
+            b.Store.Save(new Rule { Exe = "Discord.exe", Title = "Discord", MaskValue = b.T.WithoutCore0 });
+            b.Ui.Update(b.Programs); b.Ui.Select("PioneerGame.exe");
+            string files = Launching(b.Store); True(files.Length > 0, "fichier de lancement écrit");
+
+            // Des choix pas enregistrés n'entrent pas dans le message : il montre la règle qui va disparaître.
+            b.Preset("Tous"); b.Click("Delete");
+            Equal("Supprimer la règle de « ARC Raiders » ? | PioneerGame.exe | Sans SMT (0, 2, 4, 6, 8, 10, 12 et 14), jeu lancé par Steam | Aucune règle | Ce jeu ne sera plus réglé à partir de son prochain lancement. | Supprimer la règle", b.Message);
+            b.Ui.Update(b.Programs); Equal(true, b.Asking);
+            b.Click("AskCancel");
+            Equal(false, b.Asking); Equal(b.T.WithoutSmt, b.Store.Get("PioneerGame.exe").MaskValue); Equal(files, Launching(b.Store)); Equal("16 threads sur 16", Part<TextBlock>(b.Ui, "CoresCount").Text);
+            b.Click("AskConfirm"); Equal(2, b.Store.All().Count); // un clic en retard ne supprime rien
+
+            // Annuler une suppression puis enregistrer enregistre, et l'inverse supprime : le message ne se trompe pas d'action.
+            b.Click("Save"); b.Click("AskConfirm"); Equal(b.T.All, b.Store.Get("PioneerGame.exe").MaskValue);
+            b.Ui.Update(b.Programs); b.Preset("Sans SMT"); b.Click("Save"); b.Click("AskCancel");
+            b.Click("Delete"); b.Click("AskConfirm");
+            Equal(null, b.Store.Get("PioneerGame.exe")); Equal(false, b.Asking); True(Part<TextBlock>(b.Ui, "Status").Text.StartsWith("Règle supprimée."), Part<TextBlock>(b.Ui, "Status").Text);
+
+            // Une appli, ouverte puis fermée.
+            b.Ui.Update(b.Programs); b.Ui.Select("Discord.exe"); b.Click("Delete");
+            Equal("Supprimer la règle de « Discord » ? | Discord.exe | Sans cœur 0 (2 à 15), appli | Aucune règle | Ce programme retrouvera tout de suite ses cœurs d'origine. | Supprimer la règle", b.Message);
+            b.Click("AskCancel"); b.Ui.Update(new List<ProgramEntry>()); b.Click("Delete");
+            True(b.Message.Contains("| Ce programme ne sera plus réglé à son ouverture. |"), b.Message);
+
+            // Autre programme, autre page, ou règle déjà partie : le message se ferme, et rien d'autre n'est supprimé.
+            b.Ui.Update(b.Programs); b.Ui.Select("PioneerGame.exe"); Equal(false, b.Asking); b.Click("AskConfirm");
+            b.Ui.Select("Discord.exe"); b.Click("Delete"); b.Ui.OpenShortThreads(); Equal(false, b.Asking); b.Click("AskConfirm"); Part<RadioButton>(b.Ui, "NavCores").IsChecked = true;
+            Equal("Discord.exe", b.Store.All().Single().Exe);
+            b.Click("Delete"); Equal(true, b.Asking); b.Store.Delete("Discord.exe"); b.Ui.Update(b.Programs); Equal(false, b.Asking);
+            b.Ui.Window.Close();
+        }
+
         /// <summary>Ce qui est confirmé est toujours ce qui est écrit dans le message.</summary>
         private static void Test_message_de_confirmation_ferme_des_que_l_ecran_change()
         {
@@ -2085,7 +2121,7 @@ namespace ProcessLight.Tests
             b.Ui.Window.Close();
         }
 
-        /// <summary>Le geste distrait : double-clic sur « Enregistrer », Entrée ou Échap. Mesuré dans la plus petite fenêtre, puis dans une grande.</summary>
+        /// <summary>Le geste distrait : double-clic sur « Enregistrer » ou « Supprimer la règle », Entrée ou Échap. Mesuré dans la plus petite fenêtre, puis dans une grande.</summary>
         private static void Test_geste_distrait_ne_confirme_pas()
         {
             var b = new AskBench("confirmer-geste");
@@ -2114,6 +2150,18 @@ namespace ProcessLight.Tests
             Equal<object>(Part<Button>(b.Ui, "AskCancel"), System.Windows.Input.FocusManager.GetFocusedElement(window)); // Entrée et Espace annulent
             Equal(true, Part<Button>(b.Ui, "AskCancel").IsCancel); Equal(false, Part<Button>(b.Ui, "AskConfirm").IsDefault); // Échap aussi
             b.Click("AskCancel"); Equal(0, b.Store.All().Count);
+            SaveRule(b.Ui); b.Ui.Update(b.Programs); // la règle existe : « Supprimer la règle » apparaît
+            foreach (Size size in new[] { new Size(window.MinWidth, window.MinHeight), new Size(1060, 720), new Size(1900, 1000) })
+            {
+                window.Width = size.Width; window.Height = size.Height; Settle(b.Ui);
+                Rect delete = place("Delete");
+                b.Click("Delete"); Settle(b.Ui);
+                Rect card = place("AskCard");
+                True(delete.Width > 0 && new Rect(root.RenderSize).Contains(card) && !card.IntersectsWith(delete), "message loin de « Supprimer la règle » dans la fenêtre " + size + " : " + card + " et " + delete);
+                Equal<object>(Part<Button>(b.Ui, "AskCancel"), System.Windows.Input.FocusManager.GetFocusedElement(window));
+                b.Click("AskCancel");
+            }
+            Equal(1, b.Store.All().Count);
             window.Close();
         }
 
@@ -4010,7 +4058,7 @@ namespace ProcessLight.Tests
             Func<string, string> delete = delegate(string exe)
             {
                 ui.Update(engine.Tick()); ui.Select(exe);
-                Press(Part<Button>(ui, "Delete"));
+                DeleteRule(ui);
                 return Part<TextBlock>(ui, "Status").Text;
             };
             Part<RadioButton>(ui, "TabRules").IsChecked = true;
@@ -4698,6 +4746,13 @@ namespace ProcessLight.Tests
             Equal(Visibility.Visible, Part<FrameworkElement>(ui, "AskPane").Visibility);
             Press(Part<Button>(ui, "AskConfirm"));
         }
+        /// <summary>« Supprimer la règle », puis oui au message de confirmation.</summary>
+        private static void DeleteRule(MainWindow ui)
+        {
+            Press(Part<Button>(ui, "Delete"));
+            Equal(Visibility.Visible, Part<FrameworkElement>(ui, "AskPane").Visibility);
+            Press(Part<Button>(ui, "AskConfirm"));
+        }
         private static void Settle(MainWindow ui) { ui.Window.Dispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle); }
 
         private static void Test_changer_de_page_garde_le_programme_et_les_choix_en_cours()
@@ -5266,6 +5321,7 @@ namespace ProcessLight.Tests
             preset("Tous"); Press(Part<Button>(ui, "Save")); Capture(ui, folder, "18-confirmer-changement-petite-fenetre"); Press(Part<Button>(ui, "AskCancel"));
             ui.Window.Width = 1060; ui.Window.Height = 720;
             preset("Sans SMT"); Press(Part<Button>(ui, "Save")); Capture(ui, folder, "18-confirmer-changement"); Press(Part<Button>(ui, "AskCancel"));
+            Press(Part<Button>(ui, "Delete")); Capture(ui, folder, "18-confirmer-suppression"); Press(Part<Button>(ui, "AskCancel"));
             Part<RadioButton>(ui, "TabOpen").IsChecked = true; Rule discord = store.Get("Discord.exe"); store.Delete("Discord.exe"); ui.Select("Discord.exe");
             preset("Sans cœur 0"); Press(Part<Button>(ui, "Save")); Capture(ui, folder, "18-confirmer-ajout"); Press(Part<Button>(ui, "AskCancel")); store.Save(discord);
             ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; ui.Select("cs2.exe");
