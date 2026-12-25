@@ -123,10 +123,12 @@ namespace ProcessLight
             var facts = new List<string>();
             var warnings = new List<string>();
             bool check = false;
+            rule.OnlyInGame = rule.Yields;
+            if (rule.Yields) rule.MaskValue = topology.All; // ses cœurs dépendent du jeu ouvert, pas de ce fichier
 
             // Autre processeur : on reprend le choix (« Sans cœur 0 »), pas les numéros de threads.
             int here = Topology.CountBits(topology.All);
-            if (origin != null && (rule.Threads == 0 || rule.Threads == Topology.CountBits(origin.All)))
+            if (origin != null && !rule.Yields && (rule.Threads == 0 || rule.Threads == Topology.CountBits(origin.All)))
             {
                 rule.Threads = Topology.CountBits(origin.All);
                 ulong before = rule.MaskValue;
@@ -148,7 +150,7 @@ namespace ProcessLight
             bool unprotects = !rule.Protected && ((current != null && current.Protected) || seenAsGame(rule.Exe));
             if (unprotects) warnings.Add("Jeu protégé sur ce PC, mais simple appli dans ce fichier : ProcessLight l'ouvrirait");
 
-            bool identical = current != null && store.Outdated(current) == suspended && current.MaskValue == rule.MaskValue && current.Protected == rule.Protected && current.Locks == rule.Locks
+            bool identical = current != null && store.Outdated(current) == suspended && current.MaskValue == rule.MaskValue && current.Protected == rule.Protected && current.Locks == rule.Locks && current.Yields == rule.Yields
                 && (current.AppId == rule.AppId || !rule.UsesSteam) && Same(current.Launcher, rule.Launcher) && Same(current.LauncherPath, rule.LauncherPath) && Same(current.File, rule.File);
             string now = Summary(rule, store, topology), replaced = current == null ? null : Summary(current, store, topology);
             facts.Insert(0, identical ? "Déjà enregistrée" : current == null ? "Nouvelle" : "Remplace : " + (replaced == now ? "mêmes cœurs, autre chemin du launcher ou autre numéro Steam" : replaced));
@@ -184,6 +186,7 @@ namespace ProcessLight
         /// <summary>Une règle en une ligne : ses cœurs, son verrou et ce qui lance le programme.</summary>
         internal static string Summary(Rule rule, RuleStore store, Topology topology)
         {
+            if (rule.Yields) return "Seulement quand un jeu est ouvert : les cœurs que le jeu n'utilise pas, appli";
             string cores = Topology.List(rule.MaskValue);
             if (store.Outdated(rule)) cores = "Threads " + cores + " sur " + rule.Threads;
             else cores = topology.Describe(rule.MaskValue) + (topology.Clamp(rule.MaskValue) == topology.All ? "" : " (" + cores + ")");

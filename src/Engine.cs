@@ -36,6 +36,8 @@ namespace ProcessLight
         /// <summary>Appli réglée : cœurs relus dans Windows, un par processus ; 0 si illisible.</summary>
         public List<ulong> Masks = new List<ulong>();
         public DateTime ReadAt;
+        /// <summary>Partie en cours quand Masks a été lu, ou null si aucun jeu réglé n'était ouvert.</summary>
+        public Playing Playing;
         /// <summary>Démarrage du plus ancien processus du groupe.</summary>
         public DateTime Started;
     }
@@ -69,6 +71,15 @@ namespace ProcessLight
         public DateTime ReadAt;
         /// <summary>Le verrou se pose à l'ouverture : il faut que le launcher soit fermé. S'il réclame les droits administrateur, il ne l'aura jamais.</summary>
         public bool CanOpen { get { return Masks.Count == 0 && LockRefusal != Proof.NeedsAdmin; } }
+    }
+
+    /// <summary>Les jeux réglés ouverts en ce moment, et ce qu'ils laissent aux applis qui leur cèdent la place (Rule.Yields).</summary>
+    public sealed class Playing
+    {
+        /// <summary>« Counter-Strike 2 », ou « Counter-Strike 2 et Escape from Tarkov ».</summary>
+        public string Games;
+        /// <summary>Cœurs décochés dans la règle de chacun de ces jeux ; 0 s'il n'y en a pas.</summary>
+        public ulong Free;
     }
 
     /// <summary>Un programme que plus aucune règle ne vise, et ce que Windows a répondu quand on lui a rendu ses cœurs.</summary>
@@ -171,6 +182,9 @@ namespace ProcessLight
         /// <summary>Un launcher réglé est ouvert et son jeu pas encore : c'est le moment de regarder plus souvent.</summary>
         public bool AwaitingGame { get; private set; }
 
+        /// <summary>ProcessLight se ferme : plus personne ne rendrait leurs cœurs aux applis qui cèdent la place.</summary>
+        private bool leaving;
+
         /// <summary>Des programmes ouverts ont encore les cœurs d'une règle : il faudra les leur rendre si elle disparaît.</summary>
         public bool HasOriginals { get { return originals.Any; } }
         /// <summary>Lesquels, par nom de fichier.</summary>
@@ -266,6 +280,19 @@ namespace ProcessLight
                 originals.Rewrite();
                 back = returned.Where(b => b.Result != ApplyResult.Gone && gone.Any(r => r.Protected ? r.Launches(b.Program) : r.Exe.Equals(b.Program.Name, StringComparison.OrdinalIgnoreCase) && r.Covers(b.Program))).ToList();
                 return latest;
+            }
+        }
+
+        /// <summary>
+        /// À appeler avant de fermer ProcessLight : les applis qui cédaient la place à un jeu retrouvent leurs cœurs tout de suite.
+        /// Les autres règles, elles, restent en place.
+        /// </summary>
+        public void Leave()
+        {
+            lock (gate)
+            {
+                leaving = true;
+                if (originals.Any && store.All().Any(r => r.Yields)) Tick();
             }
         }
 
@@ -389,6 +416,10 @@ namespace ProcessLight
                 owners[key] = rules.Where(r => r.Locks && held[key] != 0 && key.Equals(r.LauncherKey, StringComparison.OrdinalIgnoreCase) && topology.Clamp(r.MaskValue) == held[key]).OrderBy(r => r.Updated).LastOrDefault() ?? owners[key];
             }
 
+            bool yielding = rules.Any(r => r.Yields); // sinon, rien de tout ça n'est cherché
+            Playing playing = yielding ? PlayingNow(all, rules) : null;
+            foreach (ProgramEntry e in entries.Values) e.Playing = playing;
+            ulong free = playing == null || leaving ? 0 : playing.Free;
             var targets = new List<Target>();
             var alive = new HashSet<string>();
             returned = new List<Returned>();
@@ -401,13 +432,20 @@ namespace ProcessLight
                 if (own != null && !own.Covers(p)) own = null;
                 Rule owner = owners.Values.Where(r => r.Launches(p)).OrderBy(r => string.IsNullOrEmpty(r.LauncherPath) ? 0 : 1).FirstOrDefault();
                 Rule rule = owner ?? (own != null && !own.Protected && !store.Outdated(own) ? own : null);
+                bool follows = yielding && rule == null && own == null && (rule = Leader(p)) != null;
+                bool idle = rule != null && rule.Yields && free == 0;
+                if (idle) rule = null;
                 // Un launcher choisi par l'utilisateur, si c'est un logiciel connu rangé avec les jeux, est réglé quand même ; une règle d'appli ne vaut pas pour un launcher.
                 Kind kind = owner != null && p.ByPlace && !p.Game ? Kind.Normal : p.Kind;
                 ProgramEntry e;
                 entries.TryGetValue(p.Name, out e);
-                if (rule == null) GiveBack(p, own);
-                else if (!p.Game && (owner != null || kind == Kind.Normal) && Affinity.Allowed(p.Name, kind, p.Path))
-                    targets.Add(new Target { P = p, Kind = kind, Entry = e, Rule = rule, Launcher = owner == null ? null : owner.LauncherKey, Mask = topology.Clamp(rule.MaskValue) });
+                if (rule == null)
+                {
+                    GiveBack(p, own);
+                    if (idle && !follows) ShowIdle(p, e);
+                }
+                else if (!p.Game && (owner != null || follows || kind == Kind.Normal) && Affinity.Allowed(p.Name, kind, p.Path))
+                    targets.Add(new Target { P = p, Kind = kind, Entry = follows ? null : e, Rule = rule, Launcher = owner == null ? null : owner.LauncherKey, Mask = rule.Yields ? free : topology.Clamp(rule.MaskValue) });
                 else tracked.Remove(Id(p));
             }
             NoteOriginals(targets);
@@ -424,7 +462,7 @@ namespace ProcessLight
                     if (!results.TryGetValue(target.Launcher, out list)) results[target.Launcher] = list = new List<Tracked>();
                     list.Add(t);
                 }
-                else
+                else if (target.Entry != null)
                 {
                     ProgramEntry e = target.Entry;
                     e.Masks.Add(t.Real);
@@ -494,6 +532,48 @@ namespace ProcessLight
             if (trace == null) return;
             string starter = game.Where(p => trace.Covers(DateTime.FromFileTime(p.CreateTime))).Select(trace.StarterOf).FirstOrDefault(s => s != null);
             if (starter != null) elsewhere[rule.Exe] = new KeyValuePair<DateTime, string>(trace.When, starter);
+        }
+
+        // ---- Applis qui cèdent la place au jeu ----
+
+        /// <summary>
+        /// Les jeux ouverts, et les cœurs que leurs règles leur interdisent. Un jeu sans règle prend tous les cœurs et n'en laisse aucun :
+        /// il ne compte pas, sinon le moindre logiciel rangé avec les jeux empêcherait de céder la place aux autres.
+        /// </summary>
+        private Playing PlayingNow(List<ProcInfo> all, List<Rule> rules)
+        {
+            List<Rule> open = rules.Where(r => r.Protected && all.Any(p => Visible(p) && p.Name.Equals(r.Exe, StringComparison.OrdinalIgnoreCase) && r.Covers(p))).ToList();
+            if (open.Count == 0) return null;
+            ulong taken = 0;
+            foreach (Rule r in open) taken |= topology.Clamp(r.MaskValue);
+            return new Playing { Games = string.Join(" et ", open.Select(r => r.Title)), Free = topology.All & ~taken };
+        }
+
+        /// <summary>
+        /// Règle de l'appli qui a ouvert ce programme alors qu'elle cédait la place, ou null. Il est né avec les cœurs réduits de cette appli :
+        /// sans ça, il les garderait après la partie.
+        /// </summary>
+        private Rule Leader(ProcInfo p)
+        {
+            ProcInfo ancestor = p.Parent;
+            for (int depth = 0; depth < 32 && ancestor != null; depth++, ancestor = ancestor.Parent)
+            {
+                Rule rule = store.Get(ancestor.Name);
+                if (rule == null || !rule.Covers(ancestor)) continue;
+                Tracked t;
+                return rule.Yields && (originals.Of(p) != null || (tracked.TryGetValue(Id(ancestor), out t) && t.AppliedAt != 0 && t.AppliedAt <= p.CreateTime)) ? rule : null;
+            }
+            return null;
+        }
+
+        /// <summary>Entre deux parties, relit les cœurs de cette appli : on voit qu'elle a bien retrouvé les siens.</summary>
+        private void ShowIdle(ProcInfo p, ProgramEntry e)
+        {
+            ulong real;
+            if (e == null || p.Game || p.Kind != Kind.Normal || !Affinity.Allowed(p.Name, p.Kind, p.Path) || Affinity.Read(p, p.Kind, out real) == ApplyResult.Gone) return;
+            e.Masks.Add(real);
+            e.ReadAt = DateTime.Now;
+            if (originals.Of(p) != null) e.Applied = ApplyResult.Denied; // GiveBack n'y est pas arrivé
         }
 
         // ---- Cœurs d'origine ----

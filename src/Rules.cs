@@ -30,6 +30,8 @@ namespace ProcessLight
         public long Updated { get; set; }
         /// <summary>L'utilisateur veut que Windows empêche ce jeu de reprendre les cœurs décochés. À lire par Locks.</summary>
         public bool CoreLock { get; set; }
+        /// <summary>L'utilisateur veut que cette appli ne soit limitée que pendant une partie, aux cœurs que le jeu laisse libres. À lire par Yields.</summary>
+        public bool OnlyInGame { get; set; }
 
         /// <summary>Ce que ProcessLight doit régler pour que le jeu hérite de ses cœurs ; null si rien (appli, Steam, Riot).</summary>
         [ScriptIgnore]
@@ -97,6 +99,13 @@ namespace ProcessLight
         /// </summary>
         [ScriptIgnore]
         public bool Locks { get { return CoreLock && (UsesSteam || LauncherKey != null); } }
+
+        /// <summary>
+        /// Cette appli cède la place au jeu : Engine choisit ses cœurs à chaque partie (Playing.Free), puis lui rend les siens.
+        /// Mask ne sert alors à rien ; il vaut « tous les cœurs », pour qu'une ancienne version de ProcessLight ne la bride pas en permanence.
+        /// </summary>
+        [ScriptIgnore]
+        public bool Yields { get { return OnlyInGame && !Protected; } }
 
         [ScriptIgnore]
         public ulong MaskValue { get { return Topology.FromHex(Mask); } set { Mask = Topology.Hex(value); } }
@@ -223,8 +232,8 @@ namespace ProcessLight
 
         private int ThreadsNow { get { return Topology.CountBits(topology.All); } }
 
-        /// <summary>Le processeur a changé (SMT coupé dans le BIOS, par exemple) : les numéros de cœurs ne veulent plus dire la même chose.</summary>
-        public bool Outdated(Rule rule) { return rule.Threads != 0 && rule.Threads != ThreadsNow; }
+        /// <summary>Le processeur a changé (SMT coupé dans le BIOS, par exemple) : les numéros de cœurs ne veulent plus dire la même chose. Une appli qui cède la place n'en a pas.</summary>
+        public bool Outdated(Rule rule) { return rule.Threads != 0 && rule.Threads != ThreadsNow && !rule.Yields; }
 
         public void Save(Rule rule)
         {

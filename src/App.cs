@@ -374,7 +374,7 @@ namespace ProcessLight
                 timer.Start();
 
                 RegisteredWaitHandle waiting = ThreadPool.RegisterWaitForSingleObject(wake, delegate { app.Dispatcher.BeginInvoke(open); }, null, Timeout.Infinite, false);
-                app.Exit += delegate { timer.Stop(); waiting.Unregister(null); hotkeys.Dispose(); power.Dispose(); };
+                app.Exit += delegate { timer.Stop(); watch.Journal.Guard("la remise des cœurs avant la fermeture", watch.Engine.Leave); waiting.Unregister(null); hotkeys.Dispose(); power.Dispose(); };
 
                 if (!background) open();
                 refresh();

@@ -36,6 +36,24 @@ Si ProcessLight ne peut pas régler un jeu tout seul, il affiche la ligne à col
 
 **Applis ordinaires (Discord, navigateur) :** le réglage s'applique tout de suite, puis à chaque ouverture tant que ProcessLight tourne près de l'horloge.
 
+## Laisser la place au jeu
+
+Un programme lourd ouvert pendant une partie (encodage, compression, compilation…) prend du temps de processeur au jeu. Avec **Seulement quand un jeu est ouvert**, ProcessLight le met pendant la partie sur les cœurs que le jeu n'utilise pas, puis lui rend les siens.
+
+1. Donne d'abord une règle à ton jeu, avec au moins un cœur décoché, par exemple **Sans cœur 0**. Ce cœur servira au programme lourd.
+2. Choisis le programme lourd dans la liste, active **Seulement quand un jeu est ouvert**, puis **Enregistrer**.
+
+Pendant la partie, « Demandé » montre les cœurs laissés libres, et « Constaté » ceux que le programme a vraiment. Hors partie, il est « En attente » : ProcessLight relit ses cœurs, sans les changer.
+
+- **Le programme devient plus lent pendant la partie** : c'est le but. Évite cette option pour ce qui doit rester fluide pendant que tu joues, comme la voix ou un enregistrement.
+- Compte environ trois secondes après l'ouverture ou la fermeture du jeu.
+- Un jeu sans règle, ou réglé sur « Tous », ne laisse aucun cœur libre : rien ne change. Si plusieurs jeux réglés sont ouverts, seuls les cœurs qu'aucun d'eux n'utilise comptent.
+- Ce que le programme ouvre pendant la partie le suit, puis est libéré avec lui. Ce qu'il avait ouvert avant sous un autre nom n'est pas touché.
+- Si tu quittes ProcessLight pendant la partie, il rend les cœurs avant de se fermer. S'il est arrêté de force, il les rend à sa prochaine ouverture.
+- Le jeu n'est pas ouvert ni modifié : ProcessLight voit seulement son nom dans la liste des programmes.
+
+Mesuré sur un portable (i7-9750H, CS2 en local avec le verrou, 7-Zip qui compresse sur 12 threads, 2 passages avec l'option et 2 sans) : 185 FPS en moyenne au lieu de 123, et 84 au lieu de 65 pour le pire 1 %. En échange, 7-Zip n'avait plus que 1,8 cœur au lieu de 7. Sans programme lourd ouvert, avec un autre jeu ou sur un autre processeur, rien n'a été mesuré.
+
 ## Verrouiller les cœurs d'un jeu
 
 Un jeu peut reprendre lui-même les cœurs que tu as décochés. Avec **Verrouiller ces cœurs**, Windows le lui refuse. L'option se règle jeu par jeu et elle est éteinte au départ.
@@ -173,7 +191,9 @@ gh attestation verify ProcessLight.exe --repo LoicMo43/ProcessLight
 | Lit son nom et sa charge dans la liste globale et les compteurs de Windows, sans l'ouvrir | oui | oui | oui | oui, montrés seulement dans **Processus**, ou s'il a démarré un jeu réglé |
 | Demande à Windows dans quel dossier il est rangé, sans l'ouvrir | oui | oui | oui | non |
 | Lit l'icône de son fichier `.exe` sur le disque, pour la liste | oui | oui | jamais | jamais |
-| L'ouvre pour régler ses cœurs | seulement si tu lui donnes une règle | seulement si un de ses jeux a une règle | jamais | jamais |
+| L'ouvre pour régler ses cœurs | seulement si tu lui donnes une règle\* | seulement si un de ses jeux a une règle\* | jamais | jamais |
+
+\* Ou s'il a été ouvert, pendant une partie, par une appli réglée avec **Seulement quand un jeu est ouvert** : il est né avec ses cœurs réduits, et ProcessLight l'ouvre pour lui rendre les siens.
 
 - L'icône d'un jeu est la petite image que Steam garde dans son propre dossier : aucun fichier du jeu n'est lu. Un jeu que Steam ne connaît pas sur ce PC garde la première lettre de son nom.
 - Aucun pilote, aucune injection, aucun overlay, rien de caché.
@@ -208,7 +228,7 @@ Chaque programme réglé n'a qu'un statut, en haut de sa page : les threads **de
 |---|---|
 | **Identique** (vert) | appli : constaté égal à demandé, relu sans cesse |
 | **Identique au lancement** (vert) | jeu protégé : il a reçu les cœurs demandés en démarrant. Il n'est pas relu pendant la partie. |
-| **En attente** (gris) | rien à comparer : programme fermé, ou jeu à relancer |
+| **En attente** (gris) | rien à comparer : programme fermé, jeu à relancer, ou appli limitée seulement pendant une partie |
 | **Pas de preuve** (gris) | le launcher est réglé, mais son lien avec le jeu ou son verrou n'a pas pu être vu ; ou un autre programme que le fichier de lancement a démarré le jeu Steam |
 | **Différent, Refusé, Suspendue, Sans effet, Bloqué** (rouge) | la règle n'est pas appliquée, avec la raison |
 | **Sans verrou** (rouge) | le jeu ou son launcher a démarré sans le verrou que tu voulais, avec la raison si elle est connue. Reste affiché après la partie, jusqu'à la suivante |

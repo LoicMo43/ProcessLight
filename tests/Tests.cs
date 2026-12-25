@@ -4329,6 +4329,227 @@ namespace ProcessLight.Tests
             KillAll("applifamille");
         }
 
+        // ---- Applis limitées seulement quand un jeu est ouvert ----
+
+        private static Rule YieldRule(string exe, Topology t) { return new Rule { Exe = exe, Title = "Appli lourde", MaskValue = t.All, OnlyInGame = true }; }
+        private static Rule GameRule(string exe, string title, ulong mask) { return new Rule { Exe = exe, Title = title, Protected = true, MaskValue = mask }; }
+        private static ProgramEntry Entry(List<ProgramEntry> seen, string exe) { return seen.Single(e => e.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase)); }
+
+        private static void Test_cede_la_place_seulement_pendant_une_partie()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s;
+            Engine engine = Reopen("cede-partie", out s);
+            string signal = Path.Combine(work, "signal-cede-");
+            // Ses cœurs à lui ne sont pas « tous » : ce sont bien les siens qu'il doit retrouver, à chaque fois.
+            Process app = Fake("cedelourd.exe", "--lancer-quand \"" + signal + "\" \"" + Copy("cedeenfant.exe") + "\" 60");
+            app.ProcessorAffinity = new IntPtr((long)t.WithoutSmt);
+            File.WriteAllText(signal + 1, ""); WaitFor("cedeenfant", 1); // ouvert avant la partie : jamais touché
+            Process before = Mine("cedeenfant").Single();
+            s.Save(YieldRule("cedelourd.exe", t));
+            s.Save(GameRule("cedejeu.exe", "Jeu", t.WithoutCore0));
+
+            List<ProgramEntry> seen = engine.Tick();
+            Equal(t.WithoutSmt, Mask(app)); Equal(false, engine.HasOriginals);
+            Proof idle = Check(s, t, Entry(seen, "cedelourd.exe"));
+            Equal(Verdict.Waiting, idle.Verdict); Equal(Topology.List(t.WithoutSmt), idle.Seen); True(idle.How.EndsWith("aucun jeu réglé ouvert"), idle.How);
+
+            Process born = null;
+            for (int part = 0; part < 2; part++)
+            {
+                Process game = Fake("cedejeu.exe", "--dormir 60");
+                seen = engine.Tick();
+                Equal(t.Cores[0], Mask(app)); Equal(t.WithoutSmt, Mask(before)); Equal(t.All, Mask(game));
+                Proof played = Check(s, t, Entry(seen, "cedelourd.exe"));
+                Equal(Verdict.Same, played.Verdict); Equal(Topology.List(t.Cores[0]), played.Seen); Equal("Jeu", Entry(seen, "cedelourd.exe").Playing.Games);
+                Process second = Fake("cedelourd.exe", "--dormir 60");
+                if (part == 0)
+                {
+                    // Un programme d'un autre nom, ouvert par l'appli pendant la partie : né avec ses cœurs réduits, il ne doit pas les garder.
+                    File.WriteAllText(signal + 2, ""); WaitFor("cedeenfant", 2);
+                    born = Mine("cedeenfant").Single(p => p.Id != before.Id);
+                    Equal(t.Cores[0], Mask(born));
+                }
+                engine.Tick();
+                Equal(t.Cores[0], Mask(second)); Equal(part == 0 ? t.Cores[0] : t.WithoutSmt, Mask(born));
+                game.Kill(); game.WaitForExit(2000);
+                seen = engine.Tick();
+                Equal(t.WithoutSmt, Mask(app)); Equal(t.WithoutSmt, Mask(born)); Equal(t.WithoutSmt, Mask(before)); Equal(t.All, Mask(second));
+                Equal(false, engine.HasOriginals); Equal(Verdict.Waiting, Check(s, t, Entry(seen, "cedelourd.exe")).Verdict);
+                second.Kill(); second.WaitForExit(2000);
+            }
+        }
+
+        private static void Test_cede_la_place_puis_regle_supprimee_ou_ProcessLight_relance()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s;
+            Engine engine = Reopen("cede-relance", out s);
+            string signal = Path.Combine(work, "signal-cede2-");
+            string opener = FreeFamily().Exes[0].TrimEnd('*');
+            Process app = Fake("cedelourd2.exe", "--lancer-quand \"" + signal + "\" \"" + Copy(opener + ".exe") + "\" 60"), game = Fake("cedejeu2.exe", "--dormir 60");
+            app.ProcessorAffinity = new IntPtr((long)t.WithoutSmt);
+            s.Save(YieldRule("cedelourd2.exe", t));
+            s.Save(GameRule("cedejeu2.exe", "Jeu", t.WithoutCore0));
+            engine.Tick(); Equal(t.Cores[0], Mask(app));
+            // Un launcher ouvert par cette appli : s'il gardait ses cœurs réduits, tous ses jeux en hériteraient ensuite.
+            File.WriteAllText(signal + 1, ""); Process launcher = WaitFor(opener, 1);
+            engine.Tick(); Equal(t.Cores[0], Mask(launcher));
+
+            // ProcessLight est relancé en pleine partie : il ne prend pas les cœurs réduits pour ceux d'origine.
+            engine = Reopen("cede-relance", out s); engine.Tick(); Equal(t.Cores[0], Mask(app));
+            // Fermé net pendant la partie, rouvert après elle.
+            game.Kill(); game.WaitForExit(2000);
+            engine = Reopen("cede-relance", out s); engine.Tick();
+            Equal(t.WithoutSmt, Mask(app)); Equal(t.WithoutSmt, Mask(launcher)); Equal(false, engine.HasOriginals);
+
+            // Règle supprimée pendant une partie : tout est rendu dans le même passage.
+            Process again = Fake("cedejeu2.exe", "--dormir 60");
+            engine.Tick(); Equal(t.Cores[0], Mask(app));
+            List<Returned> back;
+            engine.Delete(new[] { "cedelourd2.exe" }, out back);
+            Equal(ApplyResult.Applied, back.Single().Result); Equal(false, back.Single().Unknown); Equal(t.WithoutSmt, Mask(app)); Equal(false, engine.HasOriginals);
+
+            // Une règle permanente devient « seulement quand un jeu est ouvert » : hors partie, il est rendu.
+            again.Kill(); again.WaitForExit(2000);
+            s.Save(new Rule { Exe = "cedelourd2.exe", Title = "Appli lourde", MaskValue = t.WithoutCore0 }); engine.Tick(); Equal(t.WithoutCore0, Mask(app));
+            s.Save(YieldRule("cedelourd2.exe", t)); engine.Tick(); Equal(t.WithoutSmt, Mask(app));
+            KillAll(opener);
+        }
+
+        private static void Test_cede_la_place_selon_les_jeux_ouverts()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s;
+            Engine engine = Reopen("cede-jeux", out s);
+            Process app = Fake("cedelourd3.exe", "--dormir 90"), first = Fake("cedejeu3.exe", "--dormir 90");
+            s.Save(YieldRule("cedelourd3.exe", t));
+            Func<Proof> now = () => Check(s, t, Entry(engine.Tick(), "cedelourd3.exe"));
+
+            // Un jeu sans règle prend tous les cœurs : rien à lui laisser, et il ne compte pas comme une partie.
+            True(now().How.EndsWith("aucun jeu réglé ouvert"), now().How); Equal(t.All, Mask(app));
+            s.Save(GameRule("cedejeu3.exe", "Premier", t.All));
+            Proof full = now();
+            Equal(Verdict.Waiting, full.Verdict); True(full.How.EndsWith(", Premier a tous les cœurs"), full.How); Equal(t.All, Mask(app));
+            // La règle du jeu change pendant la partie : l'appli suit.
+            s.Save(GameRule("cedejeu3.exe", "Premier", t.WithoutCore0));
+            Equal(Verdict.Same, now().Verdict); Equal(t.Cores[0], Mask(app));
+            if (t.Cores.Count > 2)
+            {
+                ulong two = t.Cores[0] | t.Cores[1];
+                s.Save(GameRule("cedejeu3.exe", "Premier", t.All & ~two));
+                Equal(Verdict.Same, now().Verdict); Equal(two, Mask(app));
+                // Deux jeux : seuls les cœurs qu'aucun des deux n'utilise.
+                Fake("cedejeu4.exe", "--dormir 90"); s.Save(GameRule("cedejeu4.exe", "Second", t.WithoutCore0));
+                Proof both = now();
+                Equal(Verdict.Same, both.Verdict); Equal(t.Cores[0], Mask(app)); Equal("Premier et Second", Entry(engine.Tick(), "cedelourd3.exe").Playing.Games);
+            }
+            // Enregistrée ensuite comme un jeu protégé : ProcessLight ne l'ouvre plus.
+            Equal(true, s.Get("cedelourd3.exe").Yields); Equal(false, new Rule { OnlyInGame = true, Protected = true }.Yields);
+        }
+
+        private static void Test_cede_la_place_refus_visible()
+        {
+            Topology t = Topology.Detect();
+            RuleStore s;
+            Engine engine = Reopen("cede-refus", out s);
+            Process app = Fake("cedelourd5.exe", "--dormir 60"), game = Fake("cedejeu5.exe", "--dormir 60");
+            s.Save(YieldRule("cedelourd5.exe", t)); s.Save(GameRule("cedejeu5.exe", "Jeu", t.WithoutCore0));
+            engine.Tick(); Equal(t.Cores[0], Mask(app));
+            Refuse(app, true);
+            game.Kill(); game.WaitForExit(2000);
+            for (int pass = 0; pass < 2; pass++) // le second passage n'insiste pas, mais le dit toujours
+            {
+                Proof stuck = Check(s, t, Entry(engine.Tick(), "cedelourd5.exe"));
+                Equal("Refusé", stuck.Word); Equal(Verdict.Problem, stuck.Verdict); True(stuck.Next.Contains("refuse de lui rendre ses cœurs"), stuck.Next);
+            }
+            Equal(true, engine.HasOriginals); // on réessaiera
+            Refuse(app, false);
+        }
+
+        /// <summary>Le vrai ProcessLight : fermé pendant une partie, il ne laisse pas l'appli enfermée. Une règle permanente, elle, reste.</summary>
+        private static void Test_cede_la_place_rendu_quand_ProcessLight_se_ferme()
+        {
+            Topology t = Topology.Detect();
+            string data = Path.Combine(work, "cede-quitte"), stop;
+            RuleStore s = Store("cede-quitte");
+            s.Save(YieldRule("cedelourd6.exe", t)); s.Save(GameRule("cedejeu6.exe", "Jeu", t.WithoutCore0));
+            s.Save(new Rule { Exe = "cedefixe6.exe", Title = "Appli réglée", MaskValue = t.WithoutCore0 });
+            Process app = Fake("cedelourd6.exe", "--dormir 90"), other = Fake("cedefixe6.exe", "--dormir 90"), game = Fake("cedejeu6.exe", "--dormir 90"), light = RealApp(data, FakeSteam("steam-cede", Config), out stop);
+            WaitMask(app, t.Cores[0], light); WaitMask(other, t.WithoutCore0, light);
+            Quit(light, stop);
+            Equal(t.All, Mask(app)); Equal(t.WithoutCore0, Mask(other)); Equal(false, game.HasExited);
+            Equal(false, File.Exists(Path.Combine(data, "journal.txt")));
+        }
+
+        private static void Test_cede_la_place_exports_et_anciennes_regles()
+        {
+            Topology t = X3D(), laptop = Laptop();
+            RuleStore a = Store("cede-export", t), other = Store("cede-portable", laptop);
+            a.Save(YieldRule("lourd.exe", t));
+            Rule read = Store("cede-export", t).Get("lourd.exe");
+            Equal(true, read.Yields); Equal(t.All, read.MaskValue); // une ancienne version y lirait « tous les cœurs », sans danger
+            string path = Path.Combine(work, "cede.json");
+            RuleFile.Export(path, a.All(), t);
+            Equal(false, PlanFor(a, t, path).Single().Selectable);
+
+            // Autre processeur : ses cœurs dépendent du jeu, la règle n'est donc jamais suspendue ni à vérifier.
+            ImportItem item = PlanFor(other, laptop, path).Single();
+            Equal("Seulement quand un jeu est ouvert : les cœurs que le jeu n'utilise pas, appli", item.Sub); Equal("Nouvelle", item.Note); Equal(null, item.Warning); Equal(true, item.Chosen);
+            other.Import(new[] { item.Rule });
+            Equal(true, other.Get("lourd.exe").Yields); Equal(laptop.All, other.Get("lourd.exe").MaskValue); Equal(false, other.Outdated(other.Get("lourd.exe")));
+            Equal("En attente", Check(other, laptop, new ProgramEntry { Exe = "lourd.exe", Title = "Lourd" }).Word);
+
+            // Fichier d'une version d'avant : l'importer rend la règle permanente, et le dit. Sans effet pour un jeu protégé.
+            string former = Handmade("cede-avant", "{\"Exe\":\"lourd.exe\",\"Mask\":\"FFFC\",\"Threads\":16}");
+            item = PlanFor(a, t, former).Single();
+            Equal("Sans cœur 0 (2 à 15), appli", item.Sub); Equal("Remplace : Seulement quand un jeu est ouvert : les cœurs que le jeu n'utilise pas, appli", item.Note); Equal(false, item.Rule.Yields);
+            Equal(false, PlanFor(a, t, Handmade("cede-jeu", "{\"Exe\":\"jeu.exe\",\"Protected\":true,\"Mask\":\"FFFC\",\"OnlyInGame\":true,\"Threads\":16}")).Single().Rule.OnlyInGame);
+        }
+
+        private static void Test_page_cede_la_place()
+        {
+            var b = new AskBench("cede-page");
+            b.Programs.Add(new ProgramEntry { Exe = "cedepage.exe", Title = "Appli lourde", Count = 1, HasWindow = true }); b.Ui.Update(b.Programs); // nom inventé : cette règle est vraiment appliquée
+            Func<string, string> text = name => Part<TextBlock>(b.Ui, name).Text.Replace('\u00A0', ' ');
+            Func<string, bool> shown = name => Part<FrameworkElement>(b.Ui, name).Visibility == Visibility.Visible;
+            CheckBox option = Part<CheckBox>(b.Ui, "OnlyInGame");
+            b.Ui.Select("PioneerGame.exe"); Equal(false, shown("YieldPane")); // un jeu ne cède pas la place à un autre
+            b.Ui.Select("cedepage.exe"); Equal(true, shown("YieldPane")); Equal(false, option.IsChecked.Value); Equal(true, shown("CoreGrid"));
+
+            b.Preset("Sans SMT"); option.IsChecked = true;
+            Equal(false, shown("CoreGrid")); Equal(false, shown("Presets")); Equal("Selon le jeu ouvert", text("CoresCount")); True(text("YieldNote").Contains("Aucun de tes jeux n'a de cœur décoché"), text("YieldNote"));
+            option.IsChecked = false; Equal(true, shown("CoreGrid")); Equal("8 threads sur 16", text("CoresCount")); // le choix d'avant est resté
+            option.IsChecked = true; b.Click("Save");
+            Equal("Ajouter une règle pour « Appli lourde » ? | cedepage.exe | Aucune règle | Seulement quand un jeu est ouvert : les cœurs que le jeu n'utilise pas, appli | Le réglage s'appliquera quand un jeu qui a une règle sera ouvert. À la fermeture du jeu, ce programme retrouvera ses cœurs. | Ajouter la règle", b.Message);
+            Equal(0, b.Store.All().Count); b.Click("AskConfirm");
+            Equal(true, b.Store.Get("cedepage.exe").Yields); Equal(b.T.All, b.Store.Get("cedepage.exe").MaskValue);
+
+            // Relue : tout est comme enregistré, et rien n'est à enregistrer.
+            ProgramEntry app = b.Programs[2];
+            app.Count = 1; app.Masks = new List<ulong> { b.T.All }; app.ReadAt = DateTime.Now;
+            b.Ui.Update(b.Programs); b.Ui.Select("PioneerGame.exe"); b.Ui.Select("cedepage.exe");
+            Equal(true, option.IsChecked.Value); Equal(false, Part<Button>(b.Ui, "Save").IsEnabled); Equal("Règle enregistrée", text("Status"));
+            Equal("Pendant un jeu", Part<ListBox>(b.Ui, "List").Items.Cast<Row>().Single(r => r.Exe == "cedepage.exe").Sub);
+            Equal("Les cœurs que le jeu n'utilise pas", Part<System.Windows.Documents.Run>(b.Ui, "ProofWanted").Text); Equal("En attente", text("ProofWord"));
+
+            // Une partie est en cours : les vrais numéros, et le nom du jeu.
+            b.Store.Save(new Rule { Exe = "PioneerGame.exe", Title = "ARC Raiders", Protected = true, MaskValue = b.T.WithoutCore0, AppId = 1808500 });
+            app.Count = 1; app.Playing = new Playing { Games = "ARC Raiders", Free = 3 }; app.Masks = new List<ulong> { 3 }; app.Applied = ApplyResult.Applied;
+            b.Ui.Update(b.Programs);
+            Equal("0 et 1", Part<System.Windows.Documents.Run>(b.Ui, "ProofWanted").Text); Equal("Laissés libres par ARC Raiders", Part<System.Windows.Documents.Run>(b.Ui, "ProofPreset").Text);
+            Equal("Identique", text("ProofWord")); Equal(false, text("YieldNote").Contains("Aucun de tes jeux"));
+
+            // Éteinte : une règle permanente, seulement après confirmation.
+            option.IsChecked = false; Equal(true, Part<Button>(b.Ui, "Save").IsEnabled); b.Preset("Sans cœur 0"); b.Click("Save");
+            True(b.Message.Contains("| Seulement quand un jeu est ouvert : les cœurs que le jeu n'utilise pas, appli | Sans cœur 0 (2 à 15), appli | Le réglage s'appliquera tout de suite. |"), b.Message);
+            b.Click("AskConfirm"); Equal(false, b.Store.Get("cedepage.exe").Yields); Equal(b.T.WithoutCore0, b.Store.Get("cedepage.exe").MaskValue);
+            // Passée en « Jeu protégé » : l'option disparaît et n'est pas enregistrée.
+            b.Ui.Update(b.Programs); option.IsChecked = true; Part<RadioButton>(b.Ui, "ModeProtected").IsChecked = true; Equal(false, shown("YieldPane")); Equal(true, shown("CoreGrid"));
+            b.Click("Save"); b.Click("AskConfirm"); Equal(false, b.Store.Get("cedepage.exe").OnlyInGame);
+            b.Ui.Window.Close();
+        }
+
         private static void Test_launcher_retrouve_ses_coeurs_apres_un_redemarrage()
         {
             Topology t = Topology.Detect();
@@ -5631,6 +5852,15 @@ namespace ProcessLight.Tests
             ui.Update(programs); Capture(ui, folder, "2-jeu-pas-relance");
             ui.Select("Discord.exe"); ui.Update(programs); Capture(ui, folder, "3-appli");
             ui.Select("firefox.exe"); ui.Update(programs); Capture(ui, folder, "3-appli-differente");
+            // Seulement quand un jeu est ouvert : choisi, sans partie, puis pendant une partie.
+            ProgramEntry heavy = programs[2];
+            Rule fixedRule = store.Get("Discord.exe");
+            ui.Select("Discord.exe"); Part<CheckBox>(ui, "OnlyInGame").IsChecked = true; Capture(ui, folder, "20-pendant-un-jeu-choisi");
+            store.Save(new Rule { Exe = "Discord.exe", Title = "Discord", MaskValue = t.All, OnlyInGame = true });
+            heavy.Masks = Enumerable.Repeat(t.All, 6).ToList(); ui.Select("Discord.exe"); ui.Update(programs); Capture(ui, folder, "20-pendant-un-jeu-sans-partie");
+            heavy.Playing = new Playing { Games = "Counter-Strike 2", Free = 3 }; heavy.Masks = Enumerable.Repeat(3UL, 6).ToList(); ui.Update(programs); Capture(ui, folder, "20-pendant-un-jeu-en-partie");
+            ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "20-pendant-un-jeu-petite-fenetre"); ui.Window.Width = 1060; ui.Window.Height = 860;
+            heavy.Playing = null; heavy.Masks = Enumerable.Repeat(0xC000UL, 6).ToList(); store.Save(fixedRule); ui.Update(programs);
             ui.Select("EscapeFromTarkov.exe"); ui.Update(programs); Capture(ui, folder, "4-jeu-sans-regle");
             store.Save(new Rule { Exe = "EscapeFromTarkov.exe", Title = "Escape from Tarkov", Protected = true, MaskValue = t.WithoutCore0, Launcher = "bsg" });
             ui.Select("EscapeFromTarkov.exe"); ui.Update(programs); Capture(ui, folder, "4-jeu-launcher-ferme");

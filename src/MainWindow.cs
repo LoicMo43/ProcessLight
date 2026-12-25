@@ -86,7 +86,7 @@ namespace ProcessLight
         private string selected;
         private ProgramEntry current;
         private ulong pendingMask;
-        private bool pendingProtected, pendingLock;
+        private bool pendingProtected, pendingLock, pendingYield;
         private string pendingFamily, pendingLauncher;
         private readonly Dictionary<string, Button> launcherChoices = new Dictionary<string, Button>();
         private const string OtherLauncher = "autre";
@@ -117,15 +117,15 @@ namespace ProcessLight
         private readonly Image dIcon;
         private readonly ListBox list;
         private readonly TextBox search, steamLine;
-        private readonly TextBlock searchHint, listEmpty, dTitle, dExe, blockedText, coresCount, modeNote, launchWait, launcherText, launcherNote, lockNote, status, emptyNote, steamState;
+        private readonly TextBlock searchHint, listEmpty, dTitle, dExe, blockedText, coresCount, modeNote, launchWait, launcherText, launcherNote, lockNote, yieldNote, status, emptyNote, steamState;
         private readonly ProofView proofView, shortProof;
         private readonly RadioButton tabRules, modeNormal, modeProtected, viaSteam, viaLauncher;
-        private readonly CheckBox showAll, autoStart, coreLock;
+        private readonly CheckBox showAll, autoStart, coreLock, onlyInGame;
         // Une page par bouton de la barre de gauche. Changer de page ne perd ni le programme choisi, ni ses cœurs pas encore enregistrés.
         private readonly Dictionary<RadioButton, FrameworkElement> pages = new Dictionary<RadioButton, FrameworkElement>();
         private readonly RadioButton navCores, navShort, navProcesses, navPc, navSettings, navUpdate;
         private readonly FrameworkElement coresAlert, rulesAlert;
-        private readonly FrameworkElement emptyPane, detailPane, blockedCard, proofCard, coresCard, launchCard, steamPane, manualPane, launcherPane, lockPane, modeBox, actionBar;
+        private readonly FrameworkElement emptyPane, detailPane, blockedCard, proofCard, coresCard, launchCard, steamPane, manualPane, launcherPane, lockPane, yieldPane, presetPane, coreGrid, modeBox, actionBar;
         private readonly Button save, delete, openSteam, makeShortcut, openLauncher, useLauncher, copyLine, restartSteam;
         private readonly FrameworkElement askPane;
         private readonly TextBlock askTitle, askExe, askBefore, askAfter, askNote;
@@ -252,6 +252,11 @@ namespace ProcessLight
             lockPane = Find<FrameworkElement>("LockPane");
             coreLock = Find<CheckBox>("CoreLock");
             lockNote = Find<TextBlock>("LockNote");
+            yieldPane = Find<FrameworkElement>("YieldPane");
+            onlyInGame = Find<CheckBox>("OnlyInGame");
+            yieldNote = Find<TextBlock>("YieldNote");
+            presetPane = Find<FrameworkElement>("Presets");
+            coreGrid = Find<FrameworkElement>("CoreGrid");
             proofCard = Find<FrameworkElement>("ProofCard");
             proofView = new ProofView(this, "Proof");
             shortProof = new ProofView(this, "Short");
@@ -495,6 +500,7 @@ namespace ProcessLight
             viaSteam.Checked += via;
             viaLauncher.Checked += via;
             OnToggled(coreLock, delegate { pendingLock = coreLock.IsChecked == true; statusOverride = null; RefreshDetail(); });
+            OnToggled(onlyInGame, delegate { pendingYield = onlyInGame.IsChecked == true; statusOverride = null; RefreshDetail(); });
 
             save.Click += delegate { Guard(AskSave); };
             askCancel.Click += delegate { CloseAsk(); };
@@ -635,7 +641,7 @@ namespace ProcessLight
             row.Problem = proof != null && proof.Verdict == Verdict.Problem ? proof.Word : null;
             row.Title = e.Title;
             row.Picture = icons.Of(e);
-            row.Sub = rule != null ? topology.Describe(rule.MaskValue) : e.Exe + (e.Count > 1 ? "  ×" + e.Count : "");
+            row.Sub = rule != null ? rule.Yields ? "Pendant un jeu" : topology.Describe(rule.MaskValue) : e.Exe + (e.Count > 1 ? "  ×" + e.Count : "");
             row.Cpu = e.Count == 0 ? "Fermé" : e.Cpu >= 0.5 ? Math.Round(e.Cpu) + " %" : "";
             return row;
         }
@@ -677,6 +683,7 @@ namespace ProcessLight
             pendingMask = rule == null ? topology.All : topology.Clamp(rule.MaskValue);
             pendingProtected = current.Game || (rule != null ? rule.Protected : current.Kind == Kind.Protected);
             pendingLock = rule != null && rule.Locks;
+            pendingYield = rule != null && rule.Yields;
             pendingLauncher = rule == null ? null : rule.LauncherPath;
             pendingFamily = rule == null ? null : rule.Launcher;
 
@@ -699,6 +706,9 @@ namespace ProcessLight
         /// <summary>Le verrou aurait un effet : un jeu lancé par Steam ou par un launcher que ProcessLight peut régler, et des cœurs à lui interdire.</summary>
         private bool CanLock { get { return pendingProtected && pendingMask != topology.All && (!ByLauncher || new Rule { Protected = true, Launcher = pendingFamily, LauncherPath = pendingLauncher }.LauncherKey != null); } }
 
+        /// <summary>Cette appli ne sera limitée que pendant une partie : ses cœurs ne se choisissent pas ici.</summary>
+        private bool Yields { get { return !pendingProtected && pendingYield; } }
+
         private void SetMask(ulong mask)
         {
             if (mask == 0) { Say("Garde au moins un thread, sinon le programme ne peut pas tourner.", true); RefreshDetail(); return; }
@@ -709,7 +719,7 @@ namespace ProcessLight
 
         private bool Dirty(Rule rule)
         {
-            return rule == null || store.Outdated(rule) || topology.Clamp(rule.MaskValue) != pendingMask || rule.Protected != pendingProtected || rule.Locks != (CanLock && pendingLock)
+            return rule == null || store.Outdated(rule) || rule.Yields != Yields || (!Yields && topology.Clamp(rule.MaskValue) != pendingMask) || rule.Protected != pendingProtected || rule.Locks != (CanLock && pendingLock)
                 || !Same(rule.Launcher ?? "", (ByLauncher ? pendingFamily : null) ?? "")
                 || !Same(rule.LauncherPath ?? "", (ByLauncher ? pendingLauncher : null) ?? "");
         }
@@ -757,8 +767,16 @@ namespace ProcessLight
                 bool active = p.Value == pendingMask;
                 Outline(p.Key, active);
             }
-            coresCount.Text = Topology.CountBits(pendingMask) + " threads sur " + Topology.CountBits(topology.All);
-            modeNote.Text = pendingProtected
+            bool yields = Yields;
+            presetPane.Visibility = coreGrid.Visibility = Show(!yields);
+            yieldPane.Visibility = Show(!pendingProtected);
+            SetChecked(onlyInGame, pendingYield);
+            yieldNote.Text = !yields ? "Pour un programme lourd : il garde tous ses cœurs, sauf pendant tes parties. ProcessLight le met alors sur les cœurs que le jeu n'utilise pas."
+                : "Il sera plus lent pendant la partie, et les programmes qu'il ouvre pendant ce temps aussi. Tout redevient comme avant quand tu fermes le jeu ou ProcessLight."
+                + (store.All().Any(r => r.Protected && !store.Outdated(r) && topology.Clamp(r.MaskValue) != topology.All) ? "" : "\nAucun de tes jeux n'a de cœur décoché pour l'instant : règle d'abord ton jeu, par exemple avec « Sans cœur 0 », sinon rien ne se passera.");
+            coresCount.Text = yields ? "Selon le jeu ouvert" : Topology.CountBits(pendingMask) + " threads sur " + Topology.CountBits(topology.All);
+            modeNote.Text = yields ? "Quand un jeu qui a une règle est ouvert, ProcessLight met ce programme sur les cœurs décochés dans la règle du jeu. Il doit tourner près de l'horloge. Si c'est un jeu avec anticheat, choisis « Jeu protégé »."
+                : pendingProtected
                 ? "Le réglage s'applique au prochain lancement. ProcessLight ne touche pas au jeu : il note les cœurs donnés au lancement, sans relire le jeu ensuite."
                 : "Le réglage s'applique tout de suite, puis à chaque ouverture tant que ProcessLight tourne. Si c'est un jeu avec anticheat, choisis « Jeu protégé ».";
             if (pendingProtected && rule == null && current.ByPlace)
@@ -791,10 +809,18 @@ namespace ProcessLight
         /// <summary>Le seul statut du programme : ce que la règle enregistrée demande, et ce qui a été constaté.</summary>
         private void ShowProof(Rule rule)
         {
+            Proof proof = watch.ProofOf(rule, current);
+            if (rule.Yields)
+            {
+                Playing playing = current.Count == 0 ? null : current.Playing;
+                bool now = playing != null && playing.Free != 0;
+                proofView.Show(now ? Topology.List(playing.Free) : "Les cœurs que le jeu n'utilise pas", now ? "Laissés libres par " + playing.Games : "Seulement quand un jeu est ouvert", proof);
+                return;
+            }
             ulong wanted = store.Outdated(rule) ? rule.MaskValue : topology.Clamp(rule.MaskValue);
             string preset = presets.Any(p => p.Value == wanted) ? topology.Describe(wanted) : "";
             if (rule.Locks) preset += preset.Length == 0 ? "Avec verrou" : ", avec verrou";
-            proofView.Show(Topology.List(wanted), preset, watch.ProofOf(rule, current));
+            proofView.Show(Topology.List(wanted), preset, proof);
         }
 
         /// <summary>Les lignes « Demandé » et « Constaté », communes aux programmes et aux threads courts.</summary>
@@ -927,8 +953,9 @@ namespace ProcessLight
                 Exe = current.Exe,
                 Title = current.Title,
                 Protected = pendingProtected,
-                MaskValue = pendingMask,
+                MaskValue = Yields ? topology.All : pendingMask,
                 CoreLock = CanLock && pendingLock,
+                OnlyInGame = Yields,
                 AppId = current.AppId,
                 Launcher = ByLauncher ? pendingFamily : null,
                 LauncherPath = ByLauncher ? pendingLauncher : null,
@@ -943,7 +970,8 @@ namespace ProcessLight
             string before = old == null ? NoRule : RuleFile.Summary(old, store, topology), after = RuleFile.Summary(rule, store, topology);
             askingDelete = false;
             Ask(rule, old == null ? "Ajouter une règle pour " : "Changer la règle de ", before, before != after ? after : "Mêmes cœurs, autre launcher : " + (rule.LauncherPath ?? rule.LauncherName),
-                !rule.Protected ? "Le réglage s'appliquera tout de suite."
+                rule.Yields ? "Le réglage s'appliquera quand un jeu qui a une règle sera ouvert. À la fermeture du jeu, ce programme retrouvera ses cœurs."
+                : !rule.Protected ? "Le réglage s'appliquera tout de suite."
                 : "Le réglage s'appliquera au prochain lancement du jeu." + (ByLauncher && rule.UsesSteam ? " Tu n'as pas choisi son launcher : ProcessLight le traitera comme un jeu lancé par Steam." : ""),
                 old == null ? "Ajouter la règle" : "Changer la règle");
         }
@@ -1011,7 +1039,7 @@ namespace ProcessLight
             List<ProgramEntry> latest = engine.Delete(new[] { selected }, out back);
             if (rule.Protected) link.Sync();
             pendingMask = topology.All;
-            pendingLock = false;
+            pendingLock = pendingYield = false;
             Update(latest);
             Action<string, bool> say = Say;
             if (list.SelectedItem != null) Select(selected); // sans règle, il retrouve le classement constaté : « Appli » ne doit pas rester coché sur un jeu

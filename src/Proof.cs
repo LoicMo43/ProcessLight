@@ -63,7 +63,7 @@ namespace ProcessLight
         public static Proof Of(Rule rule, ProgramEntry entry, LaunchTrace last, LauncherStatus launcher, SteamLinkState steam, Topology topology)
         {
             int threads = Topology.CountBits(topology.All);
-            if (rule.Threads != 0 && rule.Threads != threads)
+            if (rule.Threads != 0 && rule.Threads != threads && !rule.Yields)
                 return Problem("Suspendue", Nothing, "Règle faite pour " + rule.Threads + " threads, il y en a " + threads, "Vérifie les cœurs et enregistre à nouveau.");
             ulong wanted = topology.Clamp(rule.MaskValue);
             if (last != null && last.Unreadable != null)
@@ -73,14 +73,29 @@ namespace ProcessLight
                 return seen != null && seen.Verdict == Verdict.Problem ? seen : Wait("Inconnu", "Trace du dernier lancement illisible", last.Unreadable);
             }
             if (!rule.Protected && entry.Game) return Problem("Sans effet", Nothing, "C'est un jeu : ProcessLight ne l'ouvre pas pour régler ses cœurs", "Enregistre sa règle en " + Quote("Jeu protégé") + ", ou supprime-la.");
-            return !rule.Protected ? OfApp(entry, wanted) : rule.UsesSteam ? OfSteam(rule, entry, last, steam, wanted, topology.All) : OfLauncher(rule, entry, last, launcher, wanted);
+            return rule.Yields ? OfYielding(entry) : !rule.Protected ? OfApp(entry, wanted) : rule.UsesSteam ? OfSteam(rule, entry, last, steam, wanted, topology.All) : OfLauncher(rule, entry, last, launcher, wanted);
         }
+
+        /// <summary>Appli limitée seulement quand un jeu est ouvert. Sans partie, il n'y a rien à comparer : ses cœurs sont montrés, sans verdict.</summary>
+        private static Proof OfYielding(ProgramEntry app)
+        {
+            Playing playing = app.Playing;
+            if (app.Count == 0) return Wait(Nothing, app.Title + " est fermé", "Pendant tes parties, il aura seulement les cœurs que le jeu n'utilise pas, si ProcessLight tourne.");
+            if (app.Masks.Count == 0) return Wait(Nothing, "Pas encore relu", null);
+            if (playing != null && playing.Free != 0) return OfApp(app, playing.Free);
+            if (app.Applied == ApplyResult.Denied) return Problem("Refusé", Cores(app.Masks), Reread(app), "Windows refuse de lui rendre ses cœurs. Ferme-le, puis rouvre-le.");
+            return playing == null
+                ? Wait(Cores(app.Masks), Reread(app) + ", aucun jeu réglé ouvert", "Dès qu'un jeu qui a une règle s'ouvrira, il passera sur les cœurs que ce jeu n'utilise pas.")
+                : Wait(Cores(app.Masks), Reread(app) + ", " + playing.Games + " a tous les cœurs", "Ce programme n'est donc pas limité : décoche au moins un cœur dans la règle du jeu, par exemple avec " + Quote("Sans cœur 0") + ".");
+        }
+
+        private static string Reread(ProgramEntry app) { return "Relu " + At(app.ReadAt) + (app.Masks.Count > 1 && app.Masks.Distinct().Count() == 1 ? " sur " + app.Masks.Count + " processus" : ""); }
 
         private static Proof OfApp(ProgramEntry app, ulong wanted)
         {
             if (app.Count == 0) return Wait(Nothing, app.Title + " est fermé", "Ses cœurs seront réglés à l'ouverture, si ProcessLight tourne.");
             if (app.Masks.Count == 0) return Wait(Nothing, "Pas encore relu", null);
-            string how = "Relu " + At(app.ReadAt) + (app.Masks.Count > 1 && app.Masks.Distinct().Count() == 1 ? " sur " + app.Masks.Count + " processus" : "");
+            string how = Reread(app);
             if (app.Masks.All(m => m == wanted)) return Same(Topology.List(wanted), how);
             return app.Applied == ApplyResult.Denied && app.Held
                 ? Problem("Refusé", Cores(app.Masks), how, "Il a été ouvert par un launcher verrouillé, et garde ses cœurs jusqu'à sa fermeture. Ferme-le, puis ouvre-le toi-même.")
