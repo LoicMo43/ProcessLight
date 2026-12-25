@@ -4372,11 +4372,11 @@ namespace ProcessLight.Tests
                 }
                 engine.Tick();
                 Equal(t.Cores[0], Mask(second)); Equal(part == 0 ? t.Cores[0] : t.WithoutSmt, Mask(born));
-                game.Kill(); game.WaitForExit(2000);
+                Close(game);
                 seen = engine.Tick();
                 Equal(t.WithoutSmt, Mask(app)); Equal(t.WithoutSmt, Mask(born)); Equal(t.WithoutSmt, Mask(before)); Equal(t.All, Mask(second));
                 Equal(false, engine.HasOriginals); Equal(Verdict.Waiting, Check(s, t, Entry(seen, "cedelourd.exe")).Verdict);
-                second.Kill(); second.WaitForExit(2000);
+                Close(second);
             }
         }
 
@@ -4399,7 +4399,7 @@ namespace ProcessLight.Tests
             // ProcessLight est relancé en pleine partie : il ne prend pas les cœurs réduits pour ceux d'origine.
             engine = Reopen("cede-relance", out s); engine.Tick(); Equal(t.Cores[0], Mask(app));
             // Fermé net pendant la partie, rouvert après elle.
-            game.Kill(); game.WaitForExit(2000);
+            Close(game);
             engine = Reopen("cede-relance", out s); engine.Tick();
             Equal(t.WithoutSmt, Mask(app)); Equal(t.WithoutSmt, Mask(launcher)); Equal(false, engine.HasOriginals);
 
@@ -4411,7 +4411,7 @@ namespace ProcessLight.Tests
             Equal(ApplyResult.Applied, back.Single().Result); Equal(false, back.Single().Unknown); Equal(t.WithoutSmt, Mask(app)); Equal(false, engine.HasOriginals);
 
             // Une règle permanente devient « seulement quand un jeu est ouvert » : hors partie, il est rendu.
-            again.Kill(); again.WaitForExit(2000);
+            Close(again);
             s.Save(new Rule { Exe = "cedelourd2.exe", Title = "Appli lourde", MaskValue = t.WithoutCore0 }); engine.Tick(); Equal(t.WithoutCore0, Mask(app));
             s.Save(YieldRule("cedelourd2.exe", t)); engine.Tick(); Equal(t.WithoutSmt, Mask(app));
             KillAll(opener);
@@ -4457,7 +4457,7 @@ namespace ProcessLight.Tests
             s.Save(YieldRule("cedelourd5.exe", t)); s.Save(GameRule("cedejeu5.exe", "Jeu", t.WithoutCore0));
             engine.Tick(); Equal(t.Cores[0], Mask(app));
             Refuse(app, true);
-            game.Kill(); game.WaitForExit(2000);
+            Close(game);
             for (int pass = 0; pass < 2; pass++) // le second passage n'insiste pas, mais le dit toujours
             {
                 Proof stuck = Check(s, t, Entry(engine.Tick(), "cedelourd5.exe"));
@@ -6115,6 +6115,18 @@ namespace ProcessLight.Tests
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
             return null;
+        }
+
+        /// <summary>Ferme ce faux programme, puis attend que Windows le retire de sa liste : sur un PC chargé, il y reste jusqu'à 24 ms après sa fermeture.</summary>
+        private static void Close(Process p)
+        {
+            p.Kill();
+            for (int i = 0; i < Patience; i++)
+            {
+                if (p.WaitForExit(50) && !ProcessScanner.Snapshot().Any(x => x.Pid == p.Id)) return;
+                Thread.Sleep(5);
+            }
+            throw new Exception("Toujours dans la liste de Windows : " + p.Id);
         }
 
         private static void KillAll(string name) { foreach (Process p in Mine(name)) { p.Kill(); p.WaitForExit(2000); } }
