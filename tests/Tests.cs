@@ -1172,6 +1172,152 @@ namespace ProcessLight.Tests
             Equal(Topology.Detect().All, Mask(game));
         }
 
+        /// <summary>
+        /// Toutes les fonctions Windows que ProcessLight a le droit d'appeler. Aucune ne lit ni n'écrit la mémoire d'un autre programme, n'y met du code ou ne charge un pilote.
+        /// Une nouvelle fait échouer les tests, donc la publication : ne l'ajouter ici qu'après avoir vérifié ce qu'elle fait.
+        /// </summary>
+        private static readonly string[] AppCalls =
+        {
+            "dwmapi DwmGetWindowAttribute DwmSetWindowAttribute",
+            "gdi32 D3DKMTCloseAdapter D3DKMTEnumAdapters2 D3DKMTQueryAdapterInfo",
+            "kernel32 CloseHandle CreateFile CreateJobObject GetFinalPathNameByHandle GetLogicalProcessorInformation GetProcessAffinityMask GetProcessTimes GlobalMemoryStatusEx LocalFree OpenJobObject OpenProcess QueryDosDevice QueryInformationJobObject SetInformationJobObject SetProcessAffinityMask SetProcessWorkingSetSize",
+            "ntdll NtQuerySystemInformation",
+            "pdh PdhAddEnglishCounter PdhCloseQuery PdhCollectQueryData PdhGetFormattedCounterArray PdhOpenQuery",
+            "powrprof PowerGetActiveScheme PowerReadACValueIndex PowerReadDCValueIndex PowerReadFriendlyName PowerSetActiveScheme PowerSettingRegisterNotification PowerSettingUnregisterNotification PowerWriteACValueIndex PowerWriteDCValueIndex",
+            "user32 DestroyIcon EnumWindows GetWindow GetWindowLongPtrW GetWindowThreadProcessId IsWindowVisible PrivateExtractIcons RegisterHotKey UnregisterHotKey"
+        };
+        /// <summary>Pareil pour le verrou, qui démarre le jeu.</summary>
+        private static readonly string[] LockCalls = { "kernel32 AssignProcessToJobObject CloseHandle CreateJobObject CreateProcess GetCommandLineW GetCurrentProcess GetProcessAffinityMask SetInformationJobObject SetProcessAffinityMask" };
+
+        /// <summary>Les fonctions Windows déclarées dans ce programme, sous leur vrai nom, même s'il leur en donne un autre.</summary>
+        private static List<KeyValuePair<string, MethodInfo>> WindowsCalls(Assembly program)
+        {
+            const BindingFlags all = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            var found = new List<KeyValuePair<string, MethodInfo>>();
+            foreach (MethodInfo m in program.GetTypes().SelectMany(t => t.GetMethods(all)).Where(m => (m.Attributes & MethodAttributes.PinvokeImpl) != 0))
+            {
+                var import = (DllImportAttribute)m.GetCustomAttributes(typeof(DllImportAttribute), false).Single();
+                found.Add(new KeyValuePair<string, MethodInfo>(Path.GetFileNameWithoutExtension(import.Value).ToLowerInvariant() + " " + import.EntryPoint, m));
+            }
+            return found;
+        }
+
+        /// <summary>Ce que ce programme utilise de la classe Process de .NET, qui sait aussi ouvrir un programme et lire sa mémoire, sans qu'aucune fonction Windows ne soit déclarée.</summary>
+        private static string ProcessCalls(Assembly program)
+        {
+            var found = new SortedSet<string>(StringComparer.Ordinal);
+            Type[] any = Enumerable.Repeat(typeof(object), 8).ToArray(); // à la place des types que les méthodes génériques laissent ouverts
+            for (int token = 0x0A000001; ; token++) // la table de tout ce qu'il appelle hors de lui-même
+            {
+                MemberInfo used;
+                try { used = program.ManifestModule.ResolveMember(token, any, any); }
+                catch (ArgumentOutOfRangeException) { return string.Join(" ", found); } // fin de la table
+                Type type = used.DeclaringType;
+                if (type != null && type.Namespace == "System.Diagnostics" && type.Name.StartsWith("Process") && type != typeof(ProcessStartInfo)) found.Add(used.Name);
+            }
+        }
+
+        private static void Test_aucune_fonction_pour_toucher_a_la_memoire_d_un_programme()
+        {
+            // Le programme qui sera publié, pas sa copie rangée dans celui des tests, et le verrou tel qu'il en sort.
+            Assembly app = Assembly.Load(File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(self), "ProcessLight.exe"))), locker;
+            Equal("MainWindow.xaml ProcessLight.Verrou.exe processlight.ico", string.Join(" ", app.GetManifestResourceNames().OrderBy(n => n, StringComparer.Ordinal))); // pas d'autre programme caché dedans
+            using (Stream program = app.GetManifestResourceStream(RuleStore.LockName))
+            using (var copy = new MemoryStream()) { program.CopyTo(copy); locker = Assembly.Load(copy.ToArray()); }
+
+            foreach (var one in new[] { new { Name = "ProcessLight", Program = app, Allowed = AppCalls }, new { Name = "Le verrou", Program = locker, Allowed = LockCalls } })
+            {
+                List<string> used = WindowsCalls(one.Program).Select(c => c.Key).Distinct().ToList(), allowed = one.Allowed.SelectMany(l => l.Split(' ').Skip(1).Select(f => l.Split(' ')[0] + " " + f)).ToList();
+                string added = string.Join(", ", used.Except(allowed)), gone = string.Join(", ", allowed.Except(used));
+                True(added == "", one.Name + " n'appelle que les fonctions Windows autorisées. En trop : " + added);
+                True(gone == "", "une liste à jour. " + one.Name + " n'appelle plus : " + gone); // et la preuve que la lecture les trouve bien
+            }
+            foreach (var one in new[] { new { Program = app, Allowed = "GetCurrentProcess Start get_Id get_SessionId" }, new { Program = locker, Allowed = "" } })
+                True(ProcessCalls(one.Program) == one.Allowed, "de la classe Process, seulement « " + one.Allowed + " », obtenu « " + ProcessCalls(one.Program) + " »");
+
+            // Un seul endroit peut ouvrir un programme, et personne d'autre ne peut passer par lui.
+            MethodInfo open = WindowsCalls(app).Single(c => c.Key == "kernel32 OpenProcess").Value;
+            Equal("Affinity", open.DeclaringType.Name); True(open.IsPrivate, "OpenProcess réservé à Affinity");
+
+            // Et seulement pour ses cœurs : ce faux programme n'accorde que ces deux droits. En demander un de plus, sur sa mémoire par exemple, ferait refuser l'ouverture.
+            Process p = Fake("applidroits.exe", "--dormir 20");
+            ProcInfo seen = Snap(p.Id);
+            ulong mask, all = Topology.Detect().All;
+            Permit(p, "(A;;0x1200;;;WD)");
+            Throws<System.ComponentModel.Win32Exception>(delegate { using (Process other = Process.GetProcessById(p.Id)) Equal(null, other.MainModule); }); // la lecture de sa mémoire est bien refusée
+            True(Affinity.Apply(seen, Kind.Normal, 1, out mask) == ApplyResult.Applied, "réglé avec ces deux droits seulement"); Equal(all, mask); Equal(1UL, Mask(p));
+            Permit(p, "(A;;0x1000;;;WD)");
+            True(Affinity.Read(seen, Kind.Normal, out mask) == ApplyResult.Applied, "relu avec le seul droit de lire son état"); Equal(1UL, mask);
+        }
+
+        /// <summary>Contenu, dates et attributs de tout ce qui est rangé là. Même un fichier créé puis effacé se voit : il change la date de son dossier.</summary>
+        private static Dictionary<string, string> Photo(params string[] folders)
+        {
+            var seen = new Dictionary<string, string>();
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                foreach (string folder in folders)
+                    foreach (string path in Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories).Concat(new[] { folder }))
+                    {
+                        string content = "";
+                        if (!Directory.Exists(path)) using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) content = Convert.ToBase64String(sha.ComputeHash(file));
+                        seen[path] = File.GetCreationTimeUtc(path).Ticks + " " + File.GetLastWriteTimeUtc(path).Ticks + " " + File.GetAttributes(path) + " " + content;
+                    }
+            return seen;
+        }
+
+        /// <summary>Un jeu Steam et un jeu d'un autre launcher, chacun avec son anticheat : règle enregistrée, partie jouée, règle supprimée. Rien ne doit bouger chez eux.</summary>
+        private static void Test_fichiers_des_jeux_et_des_anticheats_jamais_modifies()
+        {
+            Topology t = Topology.Detect();
+            string root = FakeSteam("steam-fichiers", Config), games = Path.Combine(work, "Jeux témoins"), launcher = Path.Combine(games, @"Launcher\launcherfichiers.exe");
+            FakeLibraries("steam-fichiers"); Manifest(root, 730, "Jeu témoin", "Jeu témoin");
+            string steamFolder = Path.Combine(root, @"steamapps\common\Jeu témoin"), otherFolder = Path.Combine(games, "Autre jeu"), steamGame = Path.Combine(steamFolder, "jeufichiers1.exe"), otherGame = Path.Combine(otherFolder, "jeufichiers2.exe");
+            foreach (string folder in new[] { steamFolder, otherFolder })
+            {
+                Directory.CreateDirectory(Path.Combine(folder, "EasyAntiCheat"));
+                File.Copy(self, Path.Combine(folder, "start_protected_game.exe"));
+                File.WriteAllText(Path.Combine(folder, @"EasyAntiCheat\Settings.json"), "{}"); File.WriteAllText(Path.Combine(folder, "donnees.pak"), "données"); File.WriteAllText(Path.Combine(folder, "reglages.cfg"), "fps_max 0");
+            }
+            File.Copy(self, steamGame); File.Copy(self, otherGame);
+            Directory.CreateDirectory(Path.GetDirectoryName(launcher)); File.Copy(self, launcher);
+            File.WriteAllLines(launcher + ".role", new[] { "--lancer-avec", Path.Combine(otherFolder, "start_protected_game.exe"), "--lancer \"" + otherGame + "\" 60", "60" });
+
+            RuleStore s = Store("fichiers");
+            var engine = new Engine(s, t, new Steam(root));
+            Watch watch = Watching(s, engine, new SteamLink(s, s.DataDirectory, root, () => false, id => true), t);
+            s.Desktop = Desktop(watch);
+            string[] watched = { Path.Combine(root, "steamapps"), games };
+            Dictionary<string, string> before = Photo(watched);
+            foreach (bool locked in new[] { false, true })
+            {
+                Action<string> same = delegate(string when)
+                {
+                    Dictionary<string, string> now = Photo(watched);
+                    string changed = string.Join(", ", before.Keys.Union(now.Keys).Where(f => !before.ContainsKey(f) || !now.ContainsKey(f) || before[f] != now[f]).Select(f => f.Substring(work.Length + 1)));
+                    True(changed == "", when + (locked ? ", avec verrou" : ", sans verrou") + ", rien ne change chez les jeux. Changé : " + changed);
+                };
+                s.Save(new Rule { Exe = "jeufichiers1.exe", Title = "Jeu témoin", Protected = true, MaskValue = t.WithoutCore0, AppId = 730, CoreLock = locked });
+                s.Save(new Rule { Exe = "jeufichiers2.exe", Title = "Autre jeu", Protected = true, MaskValue = t.WithoutCore0, LauncherPath = launcher, CoreLock = locked });
+                watch.Pass(true);
+                True(LaunchOptions.IsOurs(new SteamConfigText(File.ReadAllText(Account(root, 0))).Get(730)), "Steam réglé");
+                same("Règles enregistrées");
+
+                LaunchLikeSteam(s, "jeufichiers1.exe", "\"" + Path.Combine(steamFolder, "start_protected_game.exe") + "\" --lancer \"" + steamGame + "\" 60", steamFolder);
+                DoubleClick(s, "jeufichiers2.exe", launcher);
+                foreach (string game in new[] { "jeufichiers1", "jeufichiers2" }) Equal(t.WithoutCore0, Mask(WaitFor(game, 1))); // les règles agissent vraiment
+                List<ProgramEntry> open = watch.Pass(true);
+                Equal("Jeu témoin", open.Single(e => e.Exe == "jeufichiers1.exe").Title); watch.Pass(false);
+                same("Parties en cours");
+
+                foreach (string name in new[] { "launcherfichiers", "start_protected_game", "jeufichiers1", "jeufichiers2" }) KillAll(name);
+                List<Returned> back;
+                engine.Delete(new[] { "jeufichiers1.exe", "jeufichiers2.exe" }, out back); watch.Pass(false);
+                Equal("", Launching(s)); Equal(Config, File.ReadAllText(Account(root, 0)));
+                same("Règles supprimées");
+            }
+            engine.Locks.Dispose();
+        }
+
         // ---- Règles ----
 
         private static RuleStore Store(string name, Topology t = null) { return new RuleStore(Path.Combine(work, name), t ?? Topology.Detect()); }
@@ -1458,12 +1604,13 @@ namespace ProcessLight.Tests
 
         // ---- Lancements réels, comme le ferait Steam ----
 
-        private static void LaunchLikeSteam(RuleStore s, string exe, string command)
+        /// <param name="folder">Le dossier du jeu, d'où le vrai Steam le démarre. Null : là où sont les tests.</param>
+        private static void LaunchLikeSteam(RuleStore s, string exe, string command, string folder = null)
         {
             // Steam remplace %command% puis lance la ligne telle quelle.
             string line = s.SteamLine(exe).Replace("%command%", command);
             int split = line.IndexOf('"', 1) + 1;
-            var info = new ProcessStartInfo(line.Substring(1, split - 2), line.Substring(split).Trim()) { UseShellExecute = false, CreateNoWindow = true };
+            var info = new ProcessStartInfo(line.Substring(1, split - 2), line.Substring(split).Trim()) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder };
             using (Process p = Process.Start(info)) True(p.WaitForExit(5000), "le fichier de lancement se termine");
         }
 
@@ -4100,9 +4247,12 @@ namespace ProcessLight.Tests
 
         /// <summary>Comme un programme ouvert en administrateur : ses cœurs se lisent, mais Windows refuse qu'on y touche.</summary>
         /// <param name="all">Refuse même d'être ouvert, comme un anticheat.</param>
-        private static void Refuse(Process p, bool refuse, bool all = false)
+        private static void Refuse(Process p, bool refuse, bool all = false) { Permit(p, (refuse ? "(D;;" + (all ? "GA" : "0x0200") + ";;;WD)" : "") + "(A;;GA;;;WD)"); }
+
+        /// <param name="rules">Qui a le droit de faire quoi sur ce faux programme, dans l'écriture de Windows (SDDL).</param>
+        private static void Permit(Process p, string rules)
         {
-            var rights = new RawSecurityDescriptor((refuse ? "D:(D;;" + (all ? "GA" : "0x0200") + ";;;WD)" : "D:") + "(A;;GA;;;WD)");
+            var rights = new RawSecurityDescriptor("D:" + rules);
             var bytes = new byte[rights.BinaryLength];
             rights.GetBinaryForm(bytes, 0);
             True(SetKernelObjectSecurity(p.Handle, 4, bytes), "droits du faux programme");
