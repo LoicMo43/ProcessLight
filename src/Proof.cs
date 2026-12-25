@@ -210,7 +210,7 @@ namespace ProcessLight
             string former = s.FormerPlanName;
             return Problem("Différent", seen, how, former == null
                 ? "Changé depuis par Windows ou par un autre outil. Applique-le à nouveau."
-                : "Choisi dans le mode d'alimentation " + Quote(former) + ", le mode actif est " + Quote(s.PlanName) + ". Chaque mode a sa valeur : applique-le à nouveau.");
+                : "Choisi dans le mode de gestion " + Quote(former) + ", le mode actif est " + Quote(s.PlanName) + ". Chaque mode a sa valeur : applique-le à nouveau.");
         }
 
         /// <summary>Espaces insécables : un guillemet ne se retrouve jamais seul à la ligne.</summary>

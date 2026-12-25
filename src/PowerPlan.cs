@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using Forms = System.Windows.Forms;
 
 namespace ProcessLight
 {
@@ -28,16 +30,17 @@ namespace ProcessLight
     }
 
     /// <summary>
-    /// Seul endroit qui modifie l'alimentation de Windows, et seulement ce réglage. API documentées par Microsoft (powrprof),
-    /// ouvertes à un utilisateur ordinaire : pas de droits administrateur.
+    /// Seul endroit qui modifie l'alimentation de Windows : les threads courts, et le choix du mode (PowerModes.cs). API documentées par Microsoft
+    /// (powrprof), ouvertes à un utilisateur ordinaire : pas de droits administrateur.
     /// </summary>
-    public sealed class WindowsPowerPlan : IPowerPlan, IDisposable
+    public sealed class WindowsPowerPlan : IPowerPlan, IPowerModes, IDisposable
     {
         private static Guid processor = new Guid("54533251-82be-4824-96c1-47b60b740d00"); // SUB_PROCESSOR
         private static Guid setting = new Guid("bae08b81-2d5e-4688-ad6a-13243356654b"); // SHORTSCHEDPOLICY
         private const uint DeviceNotifyCallback = 2;
         private const int ValueOffset = 20; // POWERBROADCAST_SETTING : GUID, taille, puis la valeur
-        private const int ErrorFileNotFound = 2;
+        private const int ErrorFileNotFound = 2, ErrorNoMoreItems = 259;
+        private const uint AccessScheme = 16;
         private static readonly TimeSpan Patience = TimeSpan.FromMilliseconds(500);
 
         private readonly object gate = new object();
@@ -54,6 +57,9 @@ namespace ProcessLight
 
         public WindowsPowerPlan()
         {
+            Guid mode;
+            try { HasModes = PowerGetUserConfiguredACPowerMode(out mode) == 0 && PowerGetUserConfiguredDCPowerMode(out mode) == 0; }
+            catch (EntryPointNotFoundException) { } // Windows 10
             try
             {
                 int ac, dc;
@@ -132,6 +138,36 @@ namespace ProcessLight
                 }
         }
 
+        // ---- Choix du mode ----
+
+        public bool HasModes { get; private set; }
+        public bool HasBattery { get { return (Forms.SystemInformation.PowerStatus.BatteryChargeStatus & Forms.BatteryChargeStatus.NoSystemBattery) == 0; } }
+        public bool OnBattery { get { return Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline; } }
+
+        public List<Guid> Plans()
+        {
+            var found = new List<Guid>();
+            for (uint i = 0; ; i++)
+            {
+                Guid plan;
+                uint size = 16, error = PowerEnumerate(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, AccessScheme, i, out plan, ref size);
+                if (error == ErrorNoMoreItems) return found;
+                Check(error);
+                found.Add(plan);
+            }
+        }
+
+        public void Activate(Guid plan) { Check(PowerSetActiveScheme(IntPtr.Zero, ref plan)); }
+
+        public Guid ModeOf(bool battery)
+        {
+            Guid mode;
+            Check(battery ? PowerGetUserConfiguredDCPowerMode(out mode) : PowerGetUserConfiguredACPowerMode(out mode));
+            return mode;
+        }
+
+        public void SetMode(bool battery, Guid mode) { Check(battery ? PowerSetUserConfiguredDCPowerMode(ref mode) : PowerSetUserConfiguredACPowerMode(ref mode)); }
+
         private static void Check(uint error) { if (error != 0) throw new Win32Exception((int)error); }
 
         // ---- Windows ----
@@ -147,6 +183,11 @@ namespace ProcessLight
 
         [DllImport("powrprof.dll")] private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr plan);
         [DllImport("powrprof.dll")] private static extern uint PowerSetActiveScheme(IntPtr root, ref Guid plan);
+        [DllImport("powrprof.dll")] private static extern uint PowerEnumerate(IntPtr root, IntPtr plan, IntPtr group, uint access, uint index, out Guid found, ref uint size);
+        [DllImport("powrprof.dll")] private static extern uint PowerGetUserConfiguredACPowerMode(out Guid mode);
+        [DllImport("powrprof.dll")] private static extern uint PowerGetUserConfiguredDCPowerMode(out Guid mode);
+        [DllImport("powrprof.dll")] private static extern uint PowerSetUserConfiguredACPowerMode(ref Guid mode);
+        [DllImport("powrprof.dll")] private static extern uint PowerSetUserConfiguredDCPowerMode(ref Guid mode);
         [DllImport("powrprof.dll")] private static extern uint PowerReadACValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, out uint value);
         [DllImport("powrprof.dll")] private static extern uint PowerReadDCValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, out uint value);
         [DllImport("powrprof.dll")] private static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid plan, ref Guid group, ref Guid setting, uint value);

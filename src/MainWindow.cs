@@ -123,7 +123,7 @@ namespace ProcessLight
         private readonly CheckBox showAll, autoStart, coreLock;
         // Une page par bouton de la barre de gauche. Changer de page ne perd ni le programme choisi, ni ses cœurs pas encore enregistrés.
         private readonly Dictionary<RadioButton, FrameworkElement> pages = new Dictionary<RadioButton, FrameworkElement>();
-        private readonly RadioButton navCores, navShort, navProcesses, navSettings, navUpdate;
+        private readonly RadioButton navCores, navShort, navProcesses, navPc, navSettings, navUpdate;
         private readonly FrameworkElement coresAlert, rulesAlert;
         private readonly FrameworkElement emptyPane, detailPane, blockedCard, proofCard, coresCard, launchCard, steamPane, manualPane, launcherPane, lockPane, modeBox, actionBar;
         private readonly Button save, delete, openSteam, makeShortcut, openLauncher, useLauncher, copyLine, restartSteam;
@@ -146,6 +146,16 @@ namespace ProcessLight
         /// <summary>Valeur choisie dans la liste et pas encore appliquée.</summary>
         private int? shortPicked;
         private string shortMessage;
+
+        // Ce PC : son processeur, et le mode d'alimentation de Windows.
+        private readonly PowerModes powerModes;
+        private readonly FrameworkElement pcPane;
+        private readonly StackPanel powerChoices;
+        private readonly TextBlock powerNow, powerNote, powerStatus;
+        private readonly Button powerApply, powerRestore;
+        /// <summary>Mode choisi dans la liste et pas encore appliqué.</summary>
+        private PowerChoice powerPicked;
+        private string powerMessage;
 
         // Processus : ce que consomme chaque programme.
         private readonly FrameworkElement processPane;
@@ -180,7 +190,7 @@ namespace ProcessLight
         public event Action Quit;
 
         /// <param name="theme">Null : relu sur le disque.</param>
-        public MainWindow(Watch watch, ShortThreads shortThreads, Hotkeys hotkeys, Updater updater, AutoStart startup, Reset reset, Theme theme = null)
+        public MainWindow(Watch watch, ShortThreads shortThreads, PowerModes powerModes, Hotkeys hotkeys, Updater updater, AutoStart startup, Reset reset, Theme theme = null)
         {
             this.watch = watch;
             store = watch.Store;
@@ -188,6 +198,7 @@ namespace ProcessLight
             topology = watch.Topology;
             link = watch.Link;
             this.shortThreads = shortThreads;
+            this.powerModes = powerModes;
             this.hotkeys = hotkeys;
             this.updater = updater;
             this.startup = startup;
@@ -274,6 +285,15 @@ namespace ProcessLight
             shortKeysProblem = Find<TextBlock>("ShortKeysProblem");
             shortApply = Find<Button>("ShortApply");
             shortRestore = Find<Button>("ShortRestore");
+            pcPane = Find<FrameworkElement>("PcPane");
+            powerChoices = Find<StackPanel>("PowerChoices");
+            powerNow = Find<TextBlock>("PowerNow");
+            powerNote = Find<TextBlock>("PowerNote");
+            powerStatus = Find<TextBlock>("PowerStatus");
+            powerApply = Find<Button>("PowerApply");
+            powerRestore = Find<Button>("PowerRestore");
+            Find<TextBlock>("ProcessorName").Text = Processor.Name ?? "Modèle inconnu de Windows";
+            Find<TextBlock>("ProcessorCores").Text = Processor.Describe(topology);
             updatePane = Find<FrameworkElement>("UpdatePane");
             versionName = Find<TextBlock>("VersionName");
             versionState = Find<TextBlock>("VersionState");
@@ -313,11 +333,13 @@ namespace ProcessLight
             navCores = Find<RadioButton>("NavCores");
             navShort = Find<RadioButton>("NavShort");
             navProcesses = Find<RadioButton>("NavProcesses");
+            navPc = Find<RadioButton>("NavPc");
             navSettings = Find<RadioButton>("NavSettings");
             navUpdate = Find<RadioButton>("NavUpdate");
             pages[navCores] = Find<FrameworkElement>("CoresPage");
             pages[navShort] = shortPane;
             pages[navProcesses] = processPane = Find<FrameworkElement>("ProcessPane");
+            pages[navPc] = pcPane;
             pages[navSettings] = settingsPane;
             pages[navUpdate] = updatePane;
 
@@ -441,6 +463,7 @@ namespace ProcessLight
             navCores.Unchecked += delegate { CloseAsk(); }; // l'icône près de l'horloge peut ouvrir une autre page
             navShort.Checked += delegate { SayShort(null, false); };
             navProcesses.Checked += delegate { processes.Update(entries); Action measure = MeasureNow; if (measure != null) measure(); };
+            navPc.Checked += delegate { SayPower(null, false); };
             navUpdate.Checked += delegate { if (!installingUpdate) SayUpdate("", false); };
             search.TextChanged += delegate { searchHint.Visibility = Show(search.Text.Length == 0); RefreshList(); };
             Find<RadioButton>("TabOpen").Checked += delegate { RefreshList(); };
@@ -499,6 +522,9 @@ namespace ProcessLight
             shortThreads.Changed += delegate { Window.Dispatcher.BeginInvoke(new Action(ShowShortThreads)); };
             hotkeys.Used += delegate { shortPicked = null; SayShort(null, false); };
 
+            powerApply.Click += delegate { Guard(delegate { powerModes.Apply(powerPicked); powerPicked = null; SayPower(null, false); }, SayPower); };
+            powerRestore.Click += delegate { Guard(delegate { powerModes.Restore(); powerPicked = null; SayPower("Mode d'origine remis.", false); }, SayPower); };
+
             checkUpdate.Click += delegate { CheckUpdate(); };
             updater.Changed += ShowUpdate;
             installUpdate.Click += delegate { InstallUpdate(); };
@@ -521,6 +547,7 @@ namespace ProcessLight
             ShowLoads(engine.CoreLoad);
             RefreshList();
             if (shortPane.IsVisible) ShowShortThreads(); // le mode d'alimentation a pu changer sans que la valeur change
+            if (pcPane.IsVisible) ShowPower(); // changé dans Windows, ou passé du secteur à la batterie
             ShowProcesses();
             ShowReset();
             if (selected != null)
@@ -1203,18 +1230,24 @@ namespace ProcessLight
             for (int i = 0; i < ShortThreads.Policies.Count; i++)
             {
                 int value = i;
-                ShortThreadPolicy policy = ShortThreads.Policies[i];
-                var text = new StackPanel();
-                text.Children.Add(new TextBlock { Text = policy.Name });
-                var effect = new TextBlock { Text = policy.Effect, FontSize = 13, TextWrapping = TextWrapping.Wrap };
-                Tint(effect, "Muted");
-                text.Children.Add(effect);
-                var choice = new RadioButton { Content = text, Tag = (i + 1).ToString(), GroupName = "short", Style = (Style)Window.FindResource("Choice") };
-                AutomationProperties.SetName(choice, (i + 1) + ", " + policy.Name + ". " + policy.Effect);
+                RadioButton choice = MakeChoice(i + 1, ShortThreads.Policies[i].Name, ShortThreads.Policies[i].Effect, "short");
                 choice.Checked += delegate { if (!filling) { shortPicked = value == (shortThreads.Asked ?? shortThreads.InForce) ? (int?)null : value; SayShort(null, false); } };
                 shortChoices.Add(choice);
                 panel.Children.Add(choice);
             }
+        }
+
+        /// <summary>Une ligne numérotée d'une liste où un seul choix est possible.</summary>
+        private RadioButton MakeChoice(int number, string name, string effect, string group)
+        {
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = name });
+            var note = new TextBlock { Text = effect, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            Tint(note, "Muted");
+            text.Children.Add(note);
+            var choice = new RadioButton { Content = text, Tag = number.ToString(), GroupName = group, Style = (Style)Window.FindResource("Choice") };
+            AutomationProperties.SetName(choice, number + ", " + name + ". " + effect);
+            return choice;
         }
 
         public void OpenShortThreads() { navShort.IsChecked = true; }
@@ -1242,7 +1275,7 @@ namespace ProcessLight
             AutomationProperties.SetHelpText(navShort, navShort.ToolTip as string ?? "");
             if (shortPane.Visibility != Visibility.Visible) return;
 
-            shortPlan.Text = "Tout le PC" + (refusal == null ? "  ·  Mode d'alimentation « " + shortThreads.PlanName + " »" : "");
+            shortPlan.Text = "Tout le PC" + (refusal == null ? "  ·  Mode de gestion « " + shortThreads.PlanName + " »" : "");
             shortProof.Show(asked.HasValue ? ShortThreads.NameOf(asked.Value) : shortThreads.FileRefusal != null ? "Inconnu" : "Rien", "", proof);
             int shown = ShortShown;
             for (int i = 0; i < shortChoices.Count; i++) { SetChecked(shortChoices[i], i == shown); shortChoices[i].IsEnabled = usable; }
@@ -1273,6 +1306,69 @@ namespace ProcessLight
             shortStatus.Text = text ?? "";
             Tint(shortStatus, bad ? "Bad" : "Text");
             ShowShortThreads();
+        }
+
+        // ---- Ce PC ----
+
+        private void ShowPower()
+        {
+            if (pcPane.Visibility != Visibility.Visible) return;
+            List<PowerChoice> choices = null;
+            PowerChoice now = null;
+            string other = null, origin = null;
+            // Windows peut refuser de répondre : sa raison est montrée, et rien ne peut être choisi.
+            try { choices = powerModes.Choices; now = powerModes.Current; other = powerModes.OtherSource; origin = powerModes.ToRestore; }
+            catch (Win32Exception e)
+            {
+                powerNow.Text = "Illisible : " + e.Message;
+                Tint(powerNow, "Bad");
+                powerChoices.Children.Clear();
+                powerNote.Visibility = powerRestore.Visibility = Visibility.Collapsed;
+                powerApply.IsEnabled = false;
+                return;
+            }
+            powerNow.Text = "Choisi dans Windows" + (powerModes.HasBattery ? powerModes.OnBattery ? ", sur batterie" : ", sur secteur" : "") + " : " + (now == null ? "un autre mode" : now.Name);
+            Tint(powerNow, "Muted");
+
+            // Mode supprimé, ou choisi entre-temps ailleurs : il n'y a plus rien à appliquer.
+            if (powerPicked != null && (powerPicked.Is(now) || !choices.Any(c => c.Is(powerPicked)))) powerPicked = null;
+            PowerChoice shown = powerPicked ?? now;
+            if (!powerChoices.Children.Cast<RadioButton>().Select(b => ((PowerChoice)b.DataContext).Name).SequenceEqual(choices.Select(c => c.Name))) BuildPowerChoices(choices);
+            foreach (RadioButton choice in powerChoices.Children) SetChecked(choice, ((PowerChoice)choice.DataContext).Is(shown));
+
+            bool everySource = shown != null && shown.Mode == null;
+            powerNote.Text = !powerModes.HasBattery ? "" : everySource ? "Ce mode vaut sur secteur et sur batterie."
+                           : other == null ? "" : "Vaut " + (powerModes.OnBattery ? "sur batterie. Sur secteur" : "sur secteur. Sur batterie") + ", Windows garde " + Proof.Quote(other) + ".";
+            powerNote.Visibility = Show(powerNote.Text.Length > 0);
+            powerApply.IsEnabled = powerPicked != null;
+            powerRestore.Visibility = Show(origin != null);
+            if (powerMessage != null) return;
+            powerStatus.Text = powerModes.FileRefusal != null ? "Le mode d'origine noté n'a pas pu être lu : " + powerModes.FileRefusal
+                             : powerPicked != null ? "Choix non appliqué"
+                             : origin != null ? "Mode d'origine : " + origin : "ProcessLight n'a rien changé";
+            Tint(powerStatus, powerModes.FileRefusal != null ? "Bad" : "Muted");
+        }
+
+        private void BuildPowerChoices(List<PowerChoice> choices)
+        {
+            powerChoices.Children.Clear();
+            for (int i = 0; i < choices.Count; i++)
+            {
+                PowerChoice mode = choices[i];
+                RadioButton choice = MakeChoice(i + 1, mode.Name, mode.Effect, "power");
+                choice.DataContext = mode;
+                choice.Checked += delegate { if (!filling) { powerPicked = mode; SayPower(null, false); } };
+                powerChoices.Children.Add(choice);
+            }
+        }
+
+        /// <summary>Réponse à un clic, ou null pour revenir à l'état courant.</summary>
+        private void SayPower(string text, bool bad)
+        {
+            powerMessage = text;
+            powerStatus.Text = text ?? "";
+            Tint(powerStatus, bad ? "Bad" : "Text");
+            ShowPower();
         }
 
         // ---- Processus ----
@@ -1443,6 +1539,8 @@ namespace ProcessLight
             selected = null; // sa règle n'existe plus : l'ancien choix ne doit pas pouvoir être réenregistré par mégarde
             ShowPane(emptyPane);
             SayShort(null, false);
+            powerPicked = null;
+            SayPower(null, false);
             SayTransfer(null);
             ShowAutoStart(null);
             RefreshList();

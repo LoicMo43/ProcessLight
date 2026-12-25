@@ -663,6 +663,7 @@ namespace ProcessLight.Tests
             public SteamLink Link;
             public Watch Watch;
             public ShortThreads Short;
+            public PowerModes Modes;
             public Hotkeys Keys;
             public AutoStart Startup;
             public Reset Reset;
@@ -679,9 +680,10 @@ namespace ProcessLight.Tests
                 Link = new SteamLink(Store, Store.DataDirectory, Root, () => SteamOpen, id => id == 440);
                 Watch = Watching(Store, Engine, Link, t, () => Start.AddSeconds(Seconds));
                 Short = TestProgram.Short(name, Power);
+                Modes = new PowerModes(Store.DataDirectory, Power);
                 Keys = new Hotkeys(Short, delegate { });
                 Startup = FakeStartup(Watch);
-                Reset = new Reset(Watch, Short, Keys, Startup, Desktop(Watch), () => Start.AddSeconds(Seconds));
+                Reset = new Reset(Watch, Short, Modes, Keys, Startup, Desktop(Watch), () => Start.AddSeconds(Seconds));
             }
 
             /// <summary>Un passage, fenêtre fermée.</summary>
@@ -1183,7 +1185,7 @@ namespace ProcessLight.Tests
             "kernel32 CloseHandle CreateFile CreateJobObject GetFinalPathNameByHandle GetLogicalProcessorInformation GetProcessAffinityMask GetProcessTimes GlobalMemoryStatusEx LocalFree OpenJobObject OpenProcess QueryDosDevice QueryInformationJobObject SetInformationJobObject SetProcessAffinityMask SetProcessWorkingSetSize",
             "ntdll NtQuerySystemInformation",
             "pdh PdhAddEnglishCounter PdhCloseQuery PdhCollectQueryData PdhGetFormattedCounterArray PdhOpenQuery",
-            "powrprof PowerGetActiveScheme PowerReadACValueIndex PowerReadDCValueIndex PowerReadFriendlyName PowerSetActiveScheme PowerSettingRegisterNotification PowerSettingUnregisterNotification PowerWriteACValueIndex PowerWriteDCValueIndex",
+            "powrprof PowerEnumerate PowerGetActiveScheme PowerGetUserConfiguredACPowerMode PowerGetUserConfiguredDCPowerMode PowerReadACValueIndex PowerReadDCValueIndex PowerReadFriendlyName PowerSetActiveScheme PowerSetUserConfiguredACPowerMode PowerSetUserConfiguredDCPowerMode PowerSettingRegisterNotification PowerSettingUnregisterNotification PowerWriteACValueIndex PowerWriteDCValueIndex",
             "user32 DestroyIcon EnumWindows GetWindow GetWindowLongPtrW GetWindowThreadProcessId IsWindowVisible PrivateExtractIcons RegisterHotKey UnregisterHotKey"
         };
         /// <summary>Pareil pour le verrou, qui démarre le jeu.</summary>
@@ -1364,7 +1366,7 @@ namespace ProcessLight.Tests
                 Watch watch = Watching(s, new Engine(s, t), new SteamLink(s, dir, null, () => false, id => false), t);
                 ShortThreads shortThreads = Short(name, new FakePower());
                 True(shortThreads.RecoveredFrom != null && shortThreads.Lost, "threads courts perdus signalés");
-                Equal(false, new Reset(watch, shortThreads, new Hotkeys(shortThreads), FakeStartup(watch), Desktop(watch)).Asked);
+                Equal(false, new Reset(watch, shortThreads, new PowerModes(dir, new FakePower()), new Hotkeys(shortThreads), FakeStartup(watch), Desktop(watch)).Asked);
                 Equal(3, watch.Errors.Count); // les règles, les cœurs d'origine et la demande ; les threads courts sont annoncés par App.cs
                 Equal(files.Length, Directory.GetFiles(dir, "*.illisible").Length);
 
@@ -4550,12 +4552,31 @@ namespace ProcessLight.Tests
 
         // ---- Threads courts : tout ce qui écrit passe par un faux Windows, le réglage du PC ne bouge pas ----
 
-        private sealed class FakePower : IPowerPlan
+        private sealed class FakePower : IPowerPlan, IPowerModes
         {
             public static readonly Guid Balanced = new Guid("381b4222-f694-41f0-9685-ff5bb260df2e"), High = new Guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c");
             public readonly Dictionary<Guid, int[]> Plans = new Dictionary<Guid, int[]> { { Balanced, new[] { 5, 4 } }, { High, new[] { 5, 5 } } };
             public Guid Current = Balanced;
             public bool Known = true, Refuses, Silent;
+
+            // Choix du mode : ce que Windows garde pour le secteur, puis pour la batterie.
+            public readonly Guid[] Modes = { PowerModes.Normal, PowerModes.Efficiency };
+            public bool Ignores;
+            public int Writes;
+            public bool HasModes { get; set; }
+            public bool HasBattery { get; set; }
+            public bool OnBattery { get; set; }
+            public FakePower() { HasModes = HasBattery = true; }
+            List<Guid> IPowerModes.Plans() { return Plans.Keys.ToList(); }
+            public void Activate(Guid plan) { Set(delegate { Current = plan; }); }
+            public Guid ModeOf(bool battery) { return Modes[battery ? 1 : 0]; }
+            public void SetMode(bool battery, Guid mode) { Set(delegate { Modes[battery ? 1 : 0] = mode; }); }
+            private void Set(Action change)
+            {
+                if (Refuses) throw new System.ComponentModel.Win32Exception(5);
+                Writes++;
+                if (!Ignores) change();
+            }
 
             public event Action Announced;
             public bool Supported { get { return Known; } }
@@ -4644,6 +4665,155 @@ namespace ProcessLight.Tests
             File.WriteAllText(file, "{\"Asked\":42,\"Plan\":\"x\",\"Originals\":[null,{\"Plan\":\"x\",\"Ac\":0,\"Dc\":0},{\"Plan\":\"" + FakePower.Balanced + "\",\"Ac\":99,\"Dc\":0}]}");
             s = Short("courts-abime", new FakePower());
             Equal(null, s.Asked); Equal(false, s.CanRestore);
+        }
+
+        // ---- Ce PC : processeur et mode d'alimentation. Tout ce qui écrit passe par le même faux Windows ----
+
+        private static void Test_nom_du_processeur_lisible()
+        {
+            Equal("Intel Core i7-9750H", Processor.Clean("Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz"));
+            Equal("AMD Ryzen 7 9800X3D", Processor.Clean("AMD Ryzen 7 9800X3D 8-Core Processor             "));
+            Equal("AMD Ryzen 5 5600G", Processor.Clean("AMD Ryzen 5 5600G with Radeon Graphics"));
+            Equal("AMD Ryzen 7 7840HS", Processor.Clean("AMD Ryzen 7 7840HS w/ Radeon 780M Graphics"));
+            Equal("AMD Ryzen Threadripper PRO 5975WX", Processor.Clean("AMD Ryzen Threadripper PRO 5975WX 32-Cores"));
+            Equal("Intel Core i9-14900K", Processor.Clean("Intel(R) Core(TM) i9-14900K"));
+            Equal("Intel Core Ultra 7 265K", Processor.Clean("Intel(R) Core(TM) Ultra 7 265K"));
+            Equal(null, Processor.Clean(null)); Equal(null, Processor.Clean("  "));
+            Equal("8 cœurs, 16 threads", Processor.Describe(X3D())); Equal("1 cœur, 1 thread", Processor.Describe(new Topology(new[] { 1UL })));
+            True(!string.IsNullOrEmpty(Processor.Name), "le processeur de ce PC a un nom");
+        }
+
+        private static PowerModes Modes(string name, FakePower power) { return new PowerModes(Path.Combine(work, name), power); }
+        private static PowerChoice ModeLine(PowerModes modes, string name) { return modes.Choices.Single(c => c.Name == name); }
+
+        private static void Test_mode_d_alimentation_change_puis_origine_remise()
+        {
+            var power = new FakePower();
+            string file = Path.Combine(work, "alim", "alimentation.json");
+            PowerModes m = Modes("alim", power);
+            Equal("Meilleure efficacité énergétique, Équilibré, Meilleures performances, Performances élevées", string.Join(", ", m.Choices.Select(c => c.Name)));
+            Equal("Équilibré", m.Current.Name); Equal("Meilleure efficacité énergétique", m.OtherSource); Equal(false, m.CanRestore); Equal(0, power.Writes); Equal(false, File.Exists(file));
+
+            // Sur secteur : la batterie garde son mode.
+            m.Apply(ModeLine(m, "Meilleures performances"));
+            Equal("Meilleures performances", m.Current.Name); Equal(PowerModes.Efficiency, power.Modes[1]); Equal(1, power.Writes);
+            // Puis un autre mode de gestion, et sur batterie : l'origine reste celle du tout début, même après une relance.
+            m.Apply(ModeLine(m, "Performances élevées")); Equal("Performances élevées", m.Current.Name);
+            power.OnBattery = true; m = Modes("alim", power);
+            m.Apply(ModeLine(m, "Équilibré")); Equal("Équilibré", m.Current.Name); Equal(PowerModes.Balanced, power.Current); Equal(PowerModes.Performance, power.Modes[0]);
+            Equal("Équilibré sur secteur, Meilleure efficacité énergétique sur batterie", m.ToRestore);
+            m.Restore();
+            Equal(PowerModes.Normal, power.Modes[0]); Equal(PowerModes.Efficiency, power.Modes[1]); Equal(PowerModes.Balanced, power.Current);
+            Equal(false, m.CanRestore); Equal(false, File.Exists(file));
+
+            // Revenu au départ en choisissant dans la liste : plus rien à remettre.
+            power.OnBattery = false;
+            m.Apply(ModeLine(m, "Meilleures performances")); Equal(true, m.CanRestore);
+            m.Apply(ModeLine(m, "Équilibré")); Equal(false, m.CanRestore); Equal(false, File.Exists(file));
+
+            // Mode de gestion d'origine supprimé depuis : le reste est quand même remis.
+            power.Current = FakePower.High; m.Apply(ModeLine(m, "Meilleures performances")); power.Plans.Remove(FakePower.High);
+            m.Restore(); Equal(PowerModes.Balanced, power.Current); Equal(PowerModes.Normal, power.Modes[0]); Equal(false, m.CanRestore);
+
+            // Windows 10 : pas de variantes, seulement les modes de gestion, sous leur nom Windows.
+            var old = new FakePower { HasModes = false };
+            m = Modes("alim-10", old);
+            Equal("Utilisation normale, Performances élevées", string.Join(", ", m.Choices.Select(c => c.Name))); Equal("Utilisation normale", m.Current.Name); Equal(null, m.OtherSource);
+            m.Apply(ModeLine(m, "Performances élevées")); Equal("Utilisation normale", m.ToRestore); m.Restore(); Equal(FakePower.Balanced, old.Current);
+        }
+
+        private static void Test_mode_d_alimentation_refuse_ou_illisible()
+        {
+            var power = new FakePower { Refuses = true };
+            PowerModes m = Modes("alim-refus", power);
+            Throws<System.ComponentModel.Win32Exception>(delegate { m.Apply(ModeLine(m, "Meilleures performances")); });
+            Equal(false, m.CanRestore); // rien n'a changé
+            power.Refuses = false; power.Ignores = true;
+            Throws<IOException>(delegate { m.Apply(ModeLine(m, "Meilleures performances")); }); // Windows dit oui, mais garde l'ancien
+            power.Ignores = false; m.Apply(ModeLine(m, "Meilleures performances")); power.Refuses = true;
+            Throws<System.ComponentModel.Win32Exception>(m.Restore);
+            Equal(true, Modes("alim-refus", power).CanRestore); // l'origine n'est pas oubliée tant qu'elle n'est pas remise
+
+            string file = Path.Combine(work, "alim-refus", "alimentation.json");
+            foreach (string content in new[] { "{ pas du json", "", "{\"Plan\":\"x\"}", "{\"Plan\":\"" + FakePower.Balanced + "\",\"Mains\":\"x\"}" })
+            {
+                foreach (string aside in Directory.GetFiles(Path.GetDirectoryName(file), "*.illisible")) File.Delete(aside);
+                File.WriteAllText(file, content);
+                m = Modes("alim-refus", power);
+                Equal(content, File.ReadAllText(m.RecoveredFrom)); Equal(false, m.CanRestore); Equal(true, m.Lost); Equal(true, Modes("alim-refus", power).Lost);
+            }
+        }
+
+        private static RadioButton PowerLine(MainWindow ui, string name) { return Part<StackPanel>(ui, "PowerChoices").Children.OfType<RadioButton>().Single(b => ((PowerChoice)b.DataContext).Name == name); }
+
+        private static void Test_page_Ce_PC()
+        {
+            Topology t = X3D();
+            RuleStore s = Store("ce-pc", t);
+            var power = new FakePower();
+            MainWindow ui = Ui(Watching(s, new Engine(s, t), new SteamLink(s, s.DataDirectory, null, () => false, x => false), t), Short("ce-pc", power), null, new PowerModes(s.DataDirectory, power));
+            ui.Window.WindowStartupLocation = WindowStartupLocation.Manual; ui.Window.Left = -4000; ui.Window.ShowActivated = false; ui.Window.ShowInTaskbar = false; ui.Window.Show();
+            Func<string, string> text = name => Part<TextBlock>(ui, name).Text.Replace('\u00A0', ' ');
+            Func<string> ticked = () => string.Join(", ", Part<StackPanel>(ui, "PowerChoices").Children.OfType<RadioButton>().Where(b => b.IsChecked == true).Select(b => ((PowerChoice)b.DataContext).Name));
+            Button apply = Part<Button>(ui, "PowerApply"), restore = Part<Button>(ui, "PowerRestore");
+            var none = new List<ProgramEntry>();
+
+            Part<RadioButton>(ui, "NavPc").IsChecked = true;
+            Equal(Processor.Name, text("ProcessorName")); Equal("8 cœurs, 16 threads", text("ProcessorCores"));
+            Equal("Choisi dans Windows, sur secteur : Équilibré", text("PowerNow")); Equal("Équilibré", ticked()); Equal("ProcessLight n'a rien changé", text("PowerStatus"));
+            Equal("Vaut sur secteur. Sur batterie, Windows garde « Meilleure efficacité énergétique ».", text("PowerNote"));
+            Equal(false, apply.IsEnabled); Equal(Visibility.Collapsed, restore.Visibility);
+
+            // Un choix attend « Appliquer », même quand l'état est relu.
+            PowerLine(ui, "Meilleures performances").IsChecked = true; ui.Update(none);
+            Equal("Meilleures performances", ticked()); Equal("Choix non appliqué", text("PowerStatus")); Equal(0, power.Writes); Equal(true, apply.IsEnabled);
+            Press(apply);
+            Equal(PowerModes.Performance, power.Modes[0]); Equal("Choisi dans Windows, sur secteur : Meilleures performances", text("PowerNow")); Equal(false, apply.IsEnabled); Equal(Visibility.Visible, restore.Visibility);
+
+            // Changé dans Windows pendant que la page est affichée, puis un refus.
+            power.Current = FakePower.High; ui.Update(none);
+            Equal("Performances élevées", ticked()); Equal("Ce mode vaut sur secteur et sur batterie.", text("PowerNote"));
+            power.Refuses = true; PowerLine(ui, "Équilibré").IsChecked = true; Press(apply);
+            True(text("PowerStatus").StartsWith("Impossible : "), text("PowerStatus")); Equal(true, apply.IsEnabled); Equal("Choisi dans Windows, sur secteur : Performances élevées", text("PowerNow"));
+            power.Refuses = false; Press(restore);
+            Equal(PowerModes.Normal, power.Modes[0]); Equal(FakePower.Balanced, power.Current); Equal("Équilibré", ticked()); Equal("Mode d'origine remis.", text("PowerStatus")); Equal(Visibility.Collapsed, restore.Visibility);
+
+            // Sans batterie, il n'est jamais question de secteur.
+            power.HasBattery = false; ui.Update(none);
+            Equal("Choisi dans Windows : Équilibré", text("PowerNow")); Equal(Visibility.Collapsed, Part<TextBlock>(ui, "PowerNote").Visibility);
+            ui.Window.Close();
+        }
+
+        private static void Test_tout_remettre_rend_le_mode_d_alimentation()
+        {
+            var b = new Bench("remise-alim", Config);
+            Equal(false, b.Words.Contains("Mode d'alimentation")); // jamais changé : la ligne n'apparaît pas
+            b.Modes.Apply(ModeLine(b.Modes, "Performances élevées"));
+            Equal("Mode d'origine remis : Équilibré sur secteur, Meilleure efficacité énergétique sur batterie.", b.Step("Mode d'alimentation").Text);
+            Equal(ResetState.Planned, b.Step("Mode d'alimentation").State); Equal(FakePower.High, b.Power.Current);
+
+            // Refusé, ProcessLight relancé, puis accepté : la demande va jusqu'au bout.
+            b.Power.Refuses = true; b.Reset.Start(new ProgramEntry[0]);
+            Equal("Bloqué", b.Step("Mode d'alimentation").Word); Equal(false, b.Reset.Finished);
+            b.Power.Refuses = false; b.Reopen(); b.Pass();
+            Equal(true, b.Reset.Finished); Equal("Fait", b.Step("Mode d'alimentation").Word); Equal(FakePower.Balanced, b.Power.Current);
+
+            // Changé à nouveau : ce n'est plus terminé.
+            b.Modes.Apply(ModeLine(b.Modes, "Meilleures performances")); Equal(ResetState.Planned, b.Step("Mode d'alimentation").State); Equal(false, b.Reset.Finished);
+            b.Keys.Dispose();
+        }
+
+        /// <summary>Le vrai Windows, en lecture seule.</summary>
+        private static void Test_modes_reels_de_Windows_lus_sans_rien_modifier()
+        {
+            string folder = Path.Combine(work, "alim-reel");
+            using (var power = new WindowsPowerPlan())
+            {
+                var m = new PowerModes(folder, power);
+                True(m.Choices.Count > 0 && m.Choices.All(c => !string.IsNullOrEmpty(c.Name) && !string.IsNullOrEmpty(c.Effect)), "des modes, tous nommés");
+                True(m.Choices.Any(c => c.Plan == power.Active()), "le mode actif est dans la liste");
+                Equal(null, m.ToRestore); Equal(false, Directory.Exists(folder));
+            }
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
@@ -4923,11 +5093,12 @@ namespace ProcessLight.Tests
 
         private static Watch Watching(RuleStore s, Engine engine, SteamLink link, Topology t, Func<DateTime> clock = null) { return new Watch(s, engine, link, t, new Journal(s.DataDirectory), clock); }
 
-        private static MainWindow Ui(Watch watch, ShortThreads shortThreads, Updater updater = null)
+        private static MainWindow Ui(Watch watch, ShortThreads shortThreads, Updater updater = null, PowerModes powerModes = null)
         {
             var keys = new Hotkeys(shortThreads);
             AutoStart startup = FakeStartup(watch);
-            return new MainWindow(watch, shortThreads, keys, updater ?? new Updater(Path.Combine(work, "ProcessLight.exe"), new Version(1, 0), null), startup, new Reset(watch, shortThreads, keys, startup, Desktop(watch)));
+            powerModes = powerModes ?? new PowerModes(watch.Store.DataDirectory, new FakePower());
+            return new MainWindow(watch, shortThreads, powerModes, keys, updater ?? new Updater(Path.Combine(work, "ProcessLight.exe"), new Version(1, 0), null), startup, new Reset(watch, shortThreads, powerModes, keys, startup, Desktop(watch)));
         }
 
         /// <summary>Un démarrage avec Windows et un Bureau d'essai par dossier de données : les vrais ne sont pas touchés.</summary>
@@ -5424,7 +5595,7 @@ namespace ProcessLight.Tests
             string library = FakeLibraries("steam-apercu");
             Manifest(library, 4242, "Jeu d'essai 2026", "Jeu d'essai");
             Watch watch = Watching(store, new Engine(store, t, new Steam(library)), link, t);
-            var ui = Ui(watch, shortThreads, updater);
+            var ui = Ui(watch, shortThreads, updater, new PowerModes(store.DataDirectory, power));
             Part<RadioButton>(ui, light ? "ThemeLight" : "ThemeDark").IsChecked = true;
             TrayPicture(Path.Combine(folder, "12-icone.png"));
             ui.Window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -5530,6 +5701,12 @@ namespace ProcessLight.Tests
             shortThreads.Apply(0); Capture(ui, folder, "9-threads-courts-applique");
             power.Current = FakePower.High; ui.Update(programs); Capture(ui, folder, "9-threads-courts-autre-mode");
             ui.Window.Width = 1900; ui.Window.Height = 1000; Capture(ui, folder, "9-threads-courts-grande-fenetre");
+            // Ce PC : rien changé, un choix en attente, appliqué, puis en petite fenêtre avec le bouton de mise à jour.
+            Part<RadioButton>(ui, "NavPc").IsChecked = true; power.Current = FakePower.Balanced; ui.Update(programs);
+            ui.Window.Width = 1060; ui.Window.Height = 720; Capture(ui, folder, "19-ce-pc");
+            PowerLine(ui, "Meilleures performances").IsChecked = true; Capture(ui, folder, "19-ce-pc-choix");
+            Press(Part<Button>(ui, "PowerApply")); Capture(ui, folder, "19-ce-pc-applique");
+            updater.Check(); Settle(ui); ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "19-ce-pc-petite-fenetre");
             // Les processus : mesurés, dépliés, puis en petite et en grande fenêtre.
             Part<RadioButton>(ui, "NavProcesses").IsChecked = true;
             ui.Window.Width = 1060; ui.Window.Height = 720; Capture(ui, folder, "17-processus-premiere-mesure");

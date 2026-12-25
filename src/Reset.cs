@@ -55,7 +55,7 @@ namespace ProcessLight
             public Dictionary<string, string> SteamGames { get; set; }
         }
 
-        private const string Rules = "regles", Launch = "steam", Threads = "threads", Links = "raccourcis", Startup = "demarrage", Note = "demande";
+        private const string Rules = "regles", Launch = "steam", Threads = "threads", Power = "alimentation", Links = "raccourcis", Startup = "demarrage", Note = "demande";
         private const string Trouble = "ProcessLight n'arrive pas à tout remettre comme avant", Ongoing = "En cours.";
         private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
@@ -64,6 +64,7 @@ namespace ProcessLight
         private readonly Engine engine;
         private readonly SteamLink link;
         private readonly ShortThreads shortThreads;
+        private readonly PowerModes powerModes;
         private readonly Hotkeys hotkeys;
         private readonly AutoStart startup;
         /// <summary>Où ProcessLight crée ses raccourcis.</summary>
@@ -85,10 +86,11 @@ namespace ProcessLight
 
         /// <param name="desktop">Où ProcessLight crée ses raccourcis.</param>
         /// <param name="clock">Heure qu'il est, en temps universel ; remplacée dans les tests.</param>
-        public Reset(Watch watch, ShortThreads shortThreads, Hotkeys hotkeys, AutoStart startup, string desktop, Func<DateTime> clock = null)
+        public Reset(Watch watch, ShortThreads shortThreads, PowerModes powerModes, Hotkeys hotkeys, AutoStart startup, string desktop, Func<DateTime> clock = null)
         {
             this.watch = watch;
             this.shortThreads = shortThreads;
+            this.powerModes = powerModes;
             this.hotkeys = hotkeys;
             this.startup = startup;
             Desktop = desktop;
@@ -134,6 +136,7 @@ namespace ProcessLight
 
             if (!request.Facts.ContainsKey(Rules)) Do(Rules, DeleteRules);
             if (!request.Facts.ContainsKey(Threads)) Do(Threads, RestoreThreads);
+            if (!request.Facts.ContainsKey(Power)) Do(Power, RestorePower);
             Do(Links, delegate { foreach (string shortcut in OurLinks()) File.Delete(shortcut); });
             Do(Launch, delegate { link.Sync(); });
             // En dernier : si le PC s'éteint avant la fin, Windows rouvrira ProcessLight et il terminera.
@@ -153,7 +156,8 @@ namespace ProcessLight
             get
             {
                 return store.All().Any(r => request.Facts.ContainsKey(Rules) || r.Updated > request.Asked)
-                    || (request.Facts.ContainsKey(Threads) && ThreadsPlan() != null);
+                    || (request.Facts.ContainsKey(Threads) && ThreadsPlan() != null)
+                    || (request.Facts.ContainsKey(Power) && PowerPlan() != null);
             }
         }
 
@@ -200,7 +204,7 @@ namespace ProcessLight
 
         private List<ResetStep> Steps(IEnumerable<ProgramEntry> open)
         {
-            ResetStep rules = Step(Rules, "Règles et cœurs", RulesPlan, RulesLeft), threads = Step(Threads, "Threads courts", ThreadsPlan, ThreadsLeft), shortcuts = Step(Links, "Raccourcis du Bureau", LinksPlan, LinksPlan);
+            ResetStep rules = Step(Rules, "Règles et cœurs", RulesPlan, RulesLeft), threads = Step(Threads, "Threads courts", ThreadsPlan, ThreadsLeft), power = Step(Power, "Mode d'alimentation", PowerPlan, PowerLeft), shortcuts = Step(Links, "Raccourcis du Bureau", LinksPlan, LinksPlan);
             List<string> games = StillOpen(open ?? new ProgramEntry[0]);
             if (games.Count > 0) rules.Text += (rules.Text.Length > 0 ? " " : "") + Names(games) + (games.Count == 1 ? " est ouvert : il garde ses cœurs jusqu'à sa fermeture" : " sont ouverts : ils gardent leurs cœurs jusqu'à leur fermeture") + ", car ProcessLight n'ouvre pas un jeu protégé.";
             if (threads.State == ResetState.Nothing && shortThreads.Lost)
@@ -208,7 +212,13 @@ namespace ProcessLight
                 threads.State = ResetState.Lost;
                 threads.Text = "Les valeurs d'origine notées étaient illisibles : ProcessLight ne sait plus quoi remettre." + (shortThreads.InForce.HasValue ? " Windows utilise " + Proof.Quote(ShortThreads.NameOf(shortThreads.InForce.Value)) + "." : "");
             }
+            if (power.State == ResetState.Nothing && powerModes.Lost)
+            {
+                power.State = ResetState.Lost;
+                power.Text = "Le mode d'origine noté était illisible : ProcessLight ne sait plus lequel remettre. Choisis-le dans « Ce PC ».";
+            }
             var steps = new List<ResetStep> { rules, Step(Launch, "Steam", SteamPlan, SteamLeft), threads };
+            if (power.State != ResetState.Nothing) steps.Add(power); // seulement si ProcessLight l'a changé
             if (shortcuts.State != ResetState.Nothing) steps.Add(shortcuts); // la plupart des gens n'en ont jamais créé
             steps.Add(Step(Startup, "Démarrage avec Windows", () => startup.Registered ? "Désactivé en dernier, une fois le reste terminé." : null,
                 () => startup.Registered ? "Désactivé une fois le reste terminé. Si le PC s'éteint avant, ProcessLight pourra finir au prochain démarrage." : null));
@@ -224,7 +234,7 @@ namespace ProcessLight
             if (errors.TryGetValue(key, out refusal)) return step(ResetState.Failed, refusal);
             try
             {
-                refusal = key == Rules ? engine.OriginalsError : key == Launch ? link.LastError ?? engine.Steam.RegistryError : key == Threads ? shortThreads.FileRefusal : null;
+                refusal = key == Rules ? engine.OriginalsError : key == Launch ? link.LastError ?? engine.Steam.RegistryError : key == Threads ? shortThreads.FileRefusal : key == Power ? powerModes.FileRefusal : null;
                 if (refusal != null) return step(ResetState.Failed, refusal);
                 if (request == null)
                 {
@@ -366,6 +376,23 @@ namespace ProcessLight
             if (shortThreads.WantsHotkeys) shortThreads.WantsHotkeys = false; // voulus, mais Windows ne connaît pas ce réglage
             if (shortThreads.CanRestore || shortThreads.Asked.HasValue) shortThreads.Restore();
             Conclude(Threads, fact);
+        }
+
+        // ---- Mode d'alimentation ----
+
+        private string PowerPlan()
+        {
+            string mode = powerModes.ToRestore;
+            return mode == null ? null : "Mode d'origine remis : " + mode + ".";
+        }
+
+        private string PowerLeft() { return request.Facts.ContainsKey(Power) && PowerPlan() == null ? null : Ongoing; }
+
+        private void RestorePower()
+        {
+            string fact = PowerPlan() ?? "";
+            powerModes.Restore();
+            Conclude(Power, fact);
         }
 
         // ---- Raccourcis du Bureau ----

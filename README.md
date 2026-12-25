@@ -10,6 +10,7 @@ La barre de gauche sépare ce qui vaut pour un programme de ce qui vaut pour tou
 
 - **Cœurs, par programme :** la liste des programmes et leurs règles.
 - **Threads courts, tout le PC :** un seul réglage de Windows, pour tous les programmes.
+- **Ce PC, alimentation :** le nom de ton processeur, et le mode d'alimentation de Windows.
 - **Processus, tout le PC :** ce que consomme chaque programme, comme dans le gestionnaire des tâches.
 - **Réglages :** démarrage avec Windows, mode sombre ou clair, version de ProcessLight et retour en arrière.
 
@@ -91,13 +92,26 @@ Dans la barre de gauche, **Threads courts** ouvre un réglage caché de Windows 
 
 1. Choisis une des six valeurs, puis **Appliquer**. L'effet est immédiat, sans redémarrage.
 2. Pour comparer en jeu, active **Comparer en jeu**. Alt+V alterne entre « Tous les processeurs », « Processeurs performants » et « Préférer les processeurs performants ». Alt+X parcourt les six valeurs. Le nombre de bips donne le numéro choisi, et un bip long et grave signale un refus de Windows.
-3. **Remettre l'origine** rend à chaque mode d'alimentation les valeurs qu'il avait avant ProcessLight, sur secteur et sur batterie.
+3. **Remettre l'origine** rend à chaque mode de gestion de l'alimentation les valeurs qu'il avait avant ProcessLight, sur secteur et sur batterie.
 
 - **Constaté** est la valeur que Windows annonce en vigueur, pas celle que ProcessLight vient d'écrire.
-- Chaque mode d'alimentation de Windows a sa propre valeur. Si tu changes de mode, ProcessLight le signale en rouge et attend que tu appliques à nouveau.
+- Chaque mode de gestion de l'alimentation (« Utilisation normale », « Performances élevées »…) a sa propre valeur. Si tu en changes, même depuis **Ce PC**, ProcessLight le signale en rouge et attend que tu appliques à nouveau.
 - Le réglage reste dans Windows quand ProcessLight est fermé. Les raccourcis, eux, ne marchent que s'il tourne, et ces deux combinaisons ne servent alors plus aux autres programmes.
 - Microsoft prévoit ce réglage pour les processeurs qui mélangent plusieurs sortes de cœurs. L'auteur de [hsrtsp_power_plan_policy_switcher](https://github.com/sirbardo/hsrtsp_power_plan_policy_switcher), d'où vient l'idée, conseille « Tous les processeurs » pour le jeu et observe un effet surtout sur les AMD X3D avec PBO. À mesurer sur ton PC. Son code est réservé à un usage non commercial : ProcessLight n'en reprend aucune ligne.
 - Ce réglage ne fait pas partie des règles exportées.
+
+## Ce PC : processeur et mode d'alimentation
+
+Dans la barre de gauche, **Ce PC** affiche le nom du processeur, son nombre de cœurs et de threads, puis le mode d'alimentation choisi dans Windows.
+
+1. Choisis un mode, puis **Appliquer**. L'effet est immédiat, sans redémarrage ni droits administrateur.
+2. **Remettre l'origine** rend le mode qui était choisi avant ton premier changement dans ProcessLight.
+
+- La liste montre les trois modes de Windows 11 (« Meilleure efficacité énergétique », « Équilibré », « Meilleures performances »), puis les autres modes de gestion que Windows propose sur ce PC, par exemple « Performances élevées ». Windows 10 n'a que les modes de gestion.
+- Sur un portable, un des trois modes de Windows 11 ne vaut que pour la source du moment : choisi sur secteur, il ne change rien sur batterie. Un autre mode de gestion vaut pour les deux.
+- ProcessLight montre ce qui est **choisi** dans Windows. Windows peut s'en écarter un moment, par exemple avec l'économiseur d'énergie.
+- Le choix reste dans Windows quand ProcessLight est fermé. Changé ailleurs, il est simplement relu : ProcessLight ne le remet pas de force.
+- Aucun gain de FPS n'est promis : compare avec et sans.
 
 ## Processus : ce que consomme chaque programme
 
@@ -165,7 +179,7 @@ gh attestation verify ProcessLight.exe --repo LoicMo43/ProcessLight
 - Aucun pilote, aucune injection, aucun overlay, rien de caché.
 - Sur internet, il lit seulement la dernière version publiée sur GitHub. Il n'envoie rien sur ton PC, tes jeux ou tes règles.
 - Dans Steam, ProcessLight ne modifie que les options de lancement des jeux qui ont une règle, et seulement quand Steam est fermé. Avant chaque modification, il copie le fichier dans `%APPDATA%\ProcessLight\sauvegarde-steam`.
-- Dans Windows, ProcessLight ne modifie que deux réglages : son démarrage avec Windows, avec le bouton de **Réglages**, et les threads courts, seulement quand tu cliques sur **Appliquer** ou **Remettre l'origine**, que tu utilises ses raccourcis ou que tu remets tout comme avant.
+- Dans Windows, ProcessLight ne modifie que trois réglages : son démarrage avec Windows, avec le bouton de **Réglages**, le mode d'alimentation, avec les boutons de **Ce PC**, et les threads courts, seulement quand tu cliques sur **Appliquer** ou **Remettre l'origine**, que tu utilises ses raccourcis ou que tu remets tout comme avant.
 - Un seul fichier du code ouvre d'autres programmes, `src\Affinity.cs`, et il refuse les anticheats connus et tout programme reconnu comme un jeu, même si sa règle dit « Appli ».
 - Le verrou, si tu l'actives, démarre le jeu à la place de Steam, ou le launcher à la place de son icône habituelle, et n'agit que sur lui-même. Il n'ouvre ni ne modifie le jeu ensuite. Pour un launcher, ProcessLight garde seulement le droit de lire la liste des programmes du groupe.
 - Un anticheat peut toujours voir que le jeu tourne sur moins de cœurs. Aucun éditeur d'anticheat ne garantit officiellement que c'est accepté.
@@ -238,6 +252,7 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 | `sauvegarde-steam\` | les fichiers de Steam, copiés avant chaque modification |
 | `coeurs-origine.json` | les cœurs qu'avaient les programmes ouverts avant leur règle |
 | `threads-courts.json` | ton choix pour les threads courts, et les valeurs d'origine |
+| `alimentation.json` | le mode d'alimentation d'origine, tant qu'il n'est pas remis |
 | `tout-remettre.json` | « Tout remettre comme avant », tant que ce n'est pas terminé |
 | `alertes.txt` | les problèmes déjà annoncés |
 | `journal.txt` | les erreurs imprévues |
@@ -247,14 +262,14 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 **Avant de supprimer ProcessLight, clique sur « Tout remettre comme avant… » dans Réglages.** Sinon Steam cherche un fichier absent et le jeu ne démarre pas.
 
 1. La page montre ce qui va changer, et propose d'exporter tes règles. Rien n'est fait avant que tu confirmes.
-2. ProcessLight supprime tes règles et rend leurs cœurs aux programmes ouverts. Il remet les threads courts d'origine, coupe Alt+V et Alt+X, supprime les raccourcis qu'il a créés sur le Bureau, et retire sa ligne des options de lancement Steam. Il désactive le démarrage avec Windows en dernier.
+2. ProcessLight supprime tes règles et rend leurs cœurs aux programmes ouverts. Il remet les threads courts et le mode d'alimentation d'origine, coupe Alt+V et Alt+X, supprime les raccourcis qu'il a créés sur le Bureau, et retire sa ligne des options de lancement Steam. Il désactive le démarrage avec Windows en dernier.
 3. Si Steam est ouvert, clique sur **Redémarrer Steam maintenant**, ou ferme-le quand tu veux : ProcessLight termine à ce moment-là, même s'il a été relancé entre-temps. D'ici là, tes jeux démarrent avec tous leurs cœurs.
 4. Quand plus rien ne dépend de lui, la page annonce « Tu peux supprimer ProcessLight » et donne les emplacements à supprimer.
 
 - Un jeu protégé déjà ouvert garde ses cœurs jusqu'à sa fermeture, car ProcessLight ne l'ouvre pas. Un launcher verrouillé aussi, avec tout ce qu'il a ouvert, car un verrou ne se retire pas : la page te demande de le fermer.
 - ProcessLight ne sait pas modifier une ligne que tu as changée toi-même, ni un jeu que tu as ajouté à Steam à la main. La page les cite et explique quoi effacer.
 - Une étape refusée s'affiche en rouge avec la raison. ProcessLight la retente tout seul.
-- Si tu enregistres une règle ou que tu règles à nouveau les threads courts avant la fin, tu continues avec ProcessLight : il garde ce choix et le démarrage avec Windows.
+- Si tu enregistres une règle ou que tu règles à nouveau les threads courts ou le mode d'alimentation avant la fin, tu continues avec ProcessLight : il garde ce choix et le démarrage avec Windows.
 - Un raccourci « (ProcessLight) » que tu as déplacé hors du Bureau reste à supprimer à la main.
 
 ### Supprimer une seule règle
@@ -308,6 +323,8 @@ Le script utilise le compilateur C# livré avec Windows (C# 5, .NET Framework 4.
 | `src\Steam.cs` | où est Steam, ses jeux installés, son redémarrage |
 | `src\SteamConfig.cs` | réglage automatique des options de lancement Steam |
 | `src\ShortThreads.cs` | threads courts : valeurs, choix, retour à l'origine |
+| `src\Processor.cs` | nom du processeur |
+| `src\PowerModes.cs` | mode d'alimentation : liste, choix, retour à l'origine |
 | `src\PowerPlan.cs` | seul endroit qui modifie l'alimentation de Windows |
 | `src\Hotkeys.cs` | Alt+V et Alt+X |
 | `src\Updater.cs` | mises à jour, seul endroit qui va sur internet |
@@ -316,7 +333,7 @@ Le script utilise le compilateur C# livré avec Windows (C# 5, .NET Framework 4.
 | `src\Theme.cs` | couleurs du mode sombre et du mode clair, et choix gardé |
 | `src\MainWindow.*`, `src\App.cs` | interface, démarrage |
 
-Pour les essais, sans toucher aux vrais réglages : `--donnees <dossier>` range tout ailleurs (règles, cœurs d'origine, journal), `--steam <dossier>` règle un faux dossier Steam sans jamais regarder le vrai, `--fond` démarre sans fenêtre et `--maj <adresse>` cherche les mises à jour ailleurs que sur GitHub. Le réglage des threads courts, lui, est toujours celui du PC.
+Pour les essais, sans toucher aux vrais réglages : `--donnees <dossier>` range tout ailleurs (règles, cœurs d'origine, journal), `--steam <dossier>` règle un faux dossier Steam sans jamais regarder le vrai, `--fond` démarre sans fenêtre et `--maj <adresse>` cherche les mises à jour ailleurs que sur GitHub. Les threads courts et le mode d'alimentation, eux, sont toujours ceux du PC.
 
 Pour voir tous les écrans sans ouvrir ProcessLight :
 

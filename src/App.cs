@@ -306,8 +306,10 @@ namespace ProcessLight
             var power = new WindowsPowerPlan();
             var shortThreads = new ShortThreads(watch.Store.DataDirectory, power);
             if (shortThreads.RecoveredFrom != null) watch.Journal.Add("Les réglages des threads courts étaient illisibles : les valeurs d'origine notées sont perdues pour ProcessLight. Le fichier a été mis de côté ici : " + shortThreads.RecoveredFrom);
+            var powerModes = new PowerModes(watch.Store.DataDirectory, power);
+            if (powerModes.RecoveredFrom != null) watch.Journal.Add("Le mode d'alimentation d'origine noté était illisible : ProcessLight ne sait plus lequel remettre. Le fichier a été mis de côté ici : " + powerModes.RecoveredFrom);
             var hotkeys = new Hotkeys(shortThreads);
-            var reset = new Reset(watch, shortThreads, hotkeys, autoStart, watch.Store.Desktop);
+            var reset = new Reset(watch, shortThreads, powerModes, hotkeys, autoStart, watch.Store.Desktop);
             Theme theme = Theme.Load(watch.Store.DataDirectory, watch.Journal);
 
             bool quitting = false;
@@ -321,7 +323,7 @@ namespace ProcessLight
             Action create = delegate
             {
                 if (main != null) return;
-                var created = new MainWindow(watch, shortThreads, hotkeys, updater, autoStart, reset, theme);
+                var created = new MainWindow(watch, shortThreads, powerModes, hotkeys, updater, autoStart, reset, theme);
                 window = created.Window;
                 window.Closing += delegate(object sender, CancelEventArgs e) { if (!quitting) { e.Cancel = true; window.Hide(); } };
                 window.IsVisibleChanged += delegate { if (seen()) refresh(); };
