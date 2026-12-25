@@ -125,9 +125,9 @@ Dans la barre de gauche, **Ce PC** affiche le nom du processeur, son nombre de c
 1. Choisis un mode, puis **Appliquer**. L'effet est immédiat, sans redémarrage ni droits administrateur.
 2. **Remettre l'origine** rend le mode qui était choisi avant ton premier changement dans ProcessLight.
 
-- La liste montre les trois modes de Windows 11 (« Meilleure efficacité énergétique », « Équilibré », « Meilleures performances »), puis les autres modes de gestion que Windows propose sur ce PC, par exemple « Performances élevées ». Windows 10 n'a que les modes de gestion.
+- La liste montre les trois modes de Windows 11 (« Meilleure efficacité d'alimentation », « Équilibre », « Performances élevées »), sous leurs noms de la version 24H2, puis les autres modes de gestion que Windows propose sur ce PC. L'un d'eux s'appelle aussi « Performances élevées » : il est suivi de « (mode de gestion) ». Windows 10 n'a que les modes de gestion.
 - Sur un portable, un des trois modes de Windows 11 ne vaut que pour la source du moment : choisi sur secteur, il ne change rien sur batterie. Un autre mode de gestion vaut pour les deux.
-- ProcessLight montre ce qui est **choisi** dans Windows. Windows peut s'en écarter un moment, par exemple avec l'économiseur d'énergie.
+- ProcessLight montre ce qui est **choisi** dans Windows, qui peut s'en écarter un moment. Le cas le plus courant est l'économiseur d'énergie : tant qu'il est activé, Windows n'applique pas le mode choisi, même sur secteur. La page le signale alors. ProcessLight ne le désactive pas à ta place.
 - Le choix reste dans Windows quand ProcessLight est fermé. Changé ailleurs, il est simplement relu : ProcessLight ne le remet pas de force.
 - Aucun gain de FPS n'est promis : compare avec et sans.
 

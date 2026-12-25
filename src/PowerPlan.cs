@@ -37,6 +37,9 @@ namespace ProcessLight
     {
         private static Guid processor = new Guid("54533251-82be-4824-96c1-47b60b740d00"); // SUB_PROCESSOR
         private static Guid setting = new Guid("bae08b81-2d5e-4688-ad6a-13243356654b"); // SHORTSCHEDPOLICY
+        // Économiseur d'énergie : le premier existe depuis Windows 11 24H2 et vaut aussi sur secteur ; le second, plus ancien, y reste éteint.
+        private static Guid energySaver = new Guid("550e8400-e29b-41d4-a716-446655440000"); // GUID_ENERGY_SAVER_STATUS : 0 désactivé, 1 ou 2 activé
+        private static Guid batterySaver = new Guid("e00958c0-c213-4ace-ac77-fecced2eeea5"); // GUID_POWER_SAVING_STATUS : 0 ou 1
         private const uint DeviceNotifyCallback = 2;
         private const int ValueOffset = 20; // POWERBROADCAST_SETTING : GUID, taille, puis la valeur
         private const int ErrorFileNotFound = 2, ErrorNoMoreItems = 259;
@@ -45,8 +48,9 @@ namespace ProcessLight
 
         private readonly object gate = new object();
         private readonly NotifyCallback callback; // gardé ici : Windows l'appelle tant que l'inscription existe
-        private IntPtr registration;
+        private readonly List<IntPtr> registrations = new List<IntPtr>();
         private int? inForce;
+        private bool energySaving, batterySaving;
         private DateTime announcedAt;
 
         public event Action Announced;
@@ -60,6 +64,9 @@ namespace ProcessLight
             Guid mode;
             try { HasModes = PowerGetUserConfiguredACPowerMode(out mode) == 0 && PowerGetUserConfiguredDCPowerMode(out mode) == 0; }
             catch (EntryPointNotFoundException) { } // Windows 10
+            callback = OnSetting;
+            Listen(ref energySaver); // un Windows qui n'a pas l'un des deux ne l'annonce jamais
+            Listen(ref batterySaver);
             try
             {
                 int ac, dc;
@@ -71,25 +78,37 @@ namespace ProcessLight
                 if (e.NativeErrorCode != ErrorFileNotFound) Refusal = e.Message; // sinon, ce Windows n'a pas ce réglage
                 return;
             }
-            callback = OnSetting;
-            var subscriber = new Subscriber { Callback = callback };
-            // Windows donne la valeur en vigueur dès l'inscription, puis à chaque changement.
-            uint error = PowerSettingRegisterNotification(ref setting, DeviceNotifyCallback, ref subscriber, out registration);
+            uint error = Listen(ref setting);
             if (error != 0) Refusal = new Win32Exception((int)error).Message;
+        }
+
+        /// <summary>Windows donne la valeur en vigueur dès l'inscription, puis à chaque changement.</summary>
+        private uint Listen(ref Guid what)
+        {
+            var subscriber = new Subscriber { Callback = callback };
+            IntPtr registration;
+            uint error = PowerSettingRegisterNotification(ref what, DeviceNotifyCallback, ref subscriber, out registration);
+            if (error == 0) registrations.Add(registration);
+            return error;
         }
 
         public void Dispose()
         {
-            if (registration != IntPtr.Zero) PowerSettingUnregisterNotification(registration);
-            registration = IntPtr.Zero;
+            foreach (IntPtr registration in registrations) PowerSettingUnregisterNotification(registration);
+            registrations.Clear();
         }
 
         private uint OnSetting(IntPtr context, uint type, IntPtr data)
         {
-            if (data == IntPtr.Zero || (Guid)Marshal.PtrToStructure(data, typeof(Guid)) != setting) return 0;
+            if (data == IntPtr.Zero) return 0;
+            var what = (Guid)Marshal.PtrToStructure(data, typeof(Guid));
+            int value = Marshal.ReadInt32(data, ValueOffset);
             lock (gate)
             {
-                inForce = Marshal.ReadInt32(data, ValueOffset);
+                if (what == energySaver) energySaving = value != 0;
+                if (what == batterySaver) batterySaving = value != 0;
+                if (what != setting) return 0;
+                inForce = value;
                 announcedAt = DateTime.Now;
                 Monitor.PulseAll(gate);
             }
@@ -143,6 +162,8 @@ namespace ProcessLight
         public bool HasModes { get; private set; }
         public bool HasBattery { get { return (Forms.SystemInformation.PowerStatus.BatteryChargeStatus & Forms.BatteryChargeStatus.NoSystemBattery) == 0; } }
         public bool OnBattery { get { return Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline; } }
+
+        public bool SaverOn { get { lock (gate) return energySaving || batterySaving; } }
 
         public List<Guid> Plans()
         {

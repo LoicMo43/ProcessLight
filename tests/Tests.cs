@@ -4795,6 +4795,7 @@ namespace ProcessLight.Tests
             public bool HasModes { get; set; }
             public bool HasBattery { get; set; }
             public bool OnBattery { get; set; }
+            public bool SaverOn { get; set; }
             public FakePower() { HasModes = HasBattery = true; }
             List<Guid> IPowerModes.Plans() { return Plans.Keys.ToList(); }
             public void Activate(Guid plan) { Set(delegate { Current = plan; }); }
@@ -4920,28 +4921,29 @@ namespace ProcessLight.Tests
             var power = new FakePower();
             string file = Path.Combine(work, "alim", "alimentation.json");
             PowerModes m = Modes("alim", power);
-            Equal("Meilleure efficacité énergétique, Équilibré, Meilleures performances, Performances élevées", string.Join(", ", m.Choices.Select(c => c.Name)));
-            Equal("Équilibré", m.Current.Name); Equal("Meilleure efficacité énergétique", m.OtherSource); Equal(false, m.CanRestore); Equal(0, power.Writes); Equal(false, File.Exists(file));
+            Equal("Meilleure efficacité d'alimentation, Équilibre, Performances élevées, Performances élevées (mode de gestion)", string.Join(", ", m.Choices.Select(c => c.Name)));
+            Equal(4, m.Choices.Select(c => c.Name).Distinct().Count()); power.HasModes = false; Equal("Utilisation normale, Performances élevées", string.Join(", ", m.Choices.Select(c => c.Name))); power.HasModes = true; // Windows 10 : rien à distinguer
+            Equal("Équilibre", m.Current.Name); Equal("Meilleure efficacité d'alimentation", m.OtherSource); Equal(false, m.CanRestore); Equal(0, power.Writes); Equal(false, File.Exists(file));
 
             // Sur secteur : la batterie garde son mode.
-            m.Apply(ModeLine(m, "Meilleures performances"));
-            Equal("Meilleures performances", m.Current.Name); Equal(PowerModes.Efficiency, power.Modes[1]); Equal(1, power.Writes);
+            m.Apply(ModeLine(m, "Performances élevées"));
+            Equal("Performances élevées", m.Current.Name); Equal(PowerModes.Efficiency, power.Modes[1]); Equal(1, power.Writes);
             // Puis un autre mode de gestion, et sur batterie : l'origine reste celle du tout début, même après une relance.
             m.Apply(ModeLine(m, "Performances élevées")); Equal("Performances élevées", m.Current.Name);
             power.OnBattery = true; m = Modes("alim", power);
-            m.Apply(ModeLine(m, "Équilibré")); Equal("Équilibré", m.Current.Name); Equal(PowerModes.Balanced, power.Current); Equal(PowerModes.Performance, power.Modes[0]);
-            Equal("Équilibré sur secteur, Meilleure efficacité énergétique sur batterie", m.ToRestore);
+            m.Apply(ModeLine(m, "Équilibre")); Equal("Équilibre", m.Current.Name); Equal(PowerModes.Balanced, power.Current); Equal(PowerModes.Performance, power.Modes[0]);
+            Equal("Équilibre sur secteur, Meilleure efficacité d'alimentation sur batterie", m.ToRestore);
             m.Restore();
             Equal(PowerModes.Normal, power.Modes[0]); Equal(PowerModes.Efficiency, power.Modes[1]); Equal(PowerModes.Balanced, power.Current);
             Equal(false, m.CanRestore); Equal(false, File.Exists(file));
 
             // Revenu au départ en choisissant dans la liste : plus rien à remettre.
             power.OnBattery = false;
-            m.Apply(ModeLine(m, "Meilleures performances")); Equal(true, m.CanRestore);
-            m.Apply(ModeLine(m, "Équilibré")); Equal(false, m.CanRestore); Equal(false, File.Exists(file));
+            m.Apply(ModeLine(m, "Performances élevées")); Equal(true, m.CanRestore);
+            m.Apply(ModeLine(m, "Équilibre")); Equal(false, m.CanRestore); Equal(false, File.Exists(file));
 
             // Mode de gestion d'origine supprimé depuis : le reste est quand même remis.
-            power.Current = FakePower.High; m.Apply(ModeLine(m, "Meilleures performances")); power.Plans.Remove(FakePower.High);
+            power.Current = FakePower.High; m.Apply(ModeLine(m, "Performances élevées")); power.Plans.Remove(FakePower.High);
             m.Restore(); Equal(PowerModes.Balanced, power.Current); Equal(PowerModes.Normal, power.Modes[0]); Equal(false, m.CanRestore);
 
             // Windows 10 : pas de variantes, seulement les modes de gestion, sous leur nom Windows.
@@ -4955,11 +4957,11 @@ namespace ProcessLight.Tests
         {
             var power = new FakePower { Refuses = true };
             PowerModes m = Modes("alim-refus", power);
-            Throws<System.ComponentModel.Win32Exception>(delegate { m.Apply(ModeLine(m, "Meilleures performances")); });
+            Throws<System.ComponentModel.Win32Exception>(delegate { m.Apply(ModeLine(m, "Performances élevées")); });
             Equal(false, m.CanRestore); // rien n'a changé
             power.Refuses = false; power.Ignores = true;
-            Throws<IOException>(delegate { m.Apply(ModeLine(m, "Meilleures performances")); }); // Windows dit oui, mais garde l'ancien
-            power.Ignores = false; m.Apply(ModeLine(m, "Meilleures performances")); power.Refuses = true;
+            Throws<IOException>(delegate { m.Apply(ModeLine(m, "Performances élevées")); }); // Windows dit oui, mais garde l'ancien
+            power.Ignores = false; m.Apply(ModeLine(m, "Performances élevées")); power.Refuses = true;
             Throws<System.ComponentModel.Win32Exception>(m.Restore);
             Equal(true, Modes("alim-refus", power).CanRestore); // l'origine n'est pas oubliée tant qu'elle n'est pas remise
 
@@ -4989,27 +4991,35 @@ namespace ProcessLight.Tests
 
             Part<RadioButton>(ui, "NavPc").IsChecked = true;
             Equal(Processor.Name, text("ProcessorName")); Equal("8 cœurs, 16 threads", text("ProcessorCores"));
-            Equal("Choisi dans Windows, sur secteur : Équilibré", text("PowerNow")); Equal("Équilibré", ticked()); Equal("ProcessLight n'a rien changé", text("PowerStatus"));
-            Equal("Vaut sur secteur. Sur batterie, Windows garde « Meilleure efficacité énergétique ».", text("PowerNote"));
+            Equal("Choisi dans Windows, sur secteur : Équilibre", text("PowerNow")); Equal("Équilibre", ticked()); Equal("ProcessLight n'a rien changé", text("PowerStatus"));
+            Equal("Vaut sur secteur. Sur batterie, Windows garde « Meilleure efficacité d'alimentation ».", text("PowerNote"));
             Equal(false, apply.IsEnabled); Equal(Visibility.Collapsed, restore.Visibility);
 
             // Un choix attend « Appliquer », même quand l'état est relu.
-            PowerLine(ui, "Meilleures performances").IsChecked = true; ui.Update(none);
-            Equal("Meilleures performances", ticked()); Equal("Choix non appliqué", text("PowerStatus")); Equal(0, power.Writes); Equal(true, apply.IsEnabled);
+            PowerLine(ui, "Performances élevées").IsChecked = true; ui.Update(none);
+            Equal("Performances élevées", ticked()); Equal("Choix non appliqué", text("PowerStatus")); Equal(0, power.Writes); Equal(true, apply.IsEnabled);
             Press(apply);
-            Equal(PowerModes.Performance, power.Modes[0]); Equal("Choisi dans Windows, sur secteur : Meilleures performances", text("PowerNow")); Equal(false, apply.IsEnabled); Equal(Visibility.Visible, restore.Visibility);
+            Equal(PowerModes.Performance, power.Modes[0]); Equal("Choisi dans Windows, sur secteur : Performances élevées", text("PowerNow")); Equal(false, apply.IsEnabled); Equal(Visibility.Visible, restore.Visibility);
 
             // Changé dans Windows pendant que la page est affichée, puis un refus.
             power.Current = FakePower.High; ui.Update(none);
-            Equal("Performances élevées", ticked()); Equal("Ce mode vaut sur secteur et sur batterie.", text("PowerNote"));
-            power.Refuses = true; PowerLine(ui, "Équilibré").IsChecked = true; Press(apply);
-            True(text("PowerStatus").StartsWith("Impossible : "), text("PowerStatus")); Equal(true, apply.IsEnabled); Equal("Choisi dans Windows, sur secteur : Performances élevées", text("PowerNow"));
+            Equal("Performances élevées (mode de gestion)", ticked()); Equal("Ce mode vaut sur secteur et sur batterie.", text("PowerNote"));
+            power.Refuses = true; PowerLine(ui, "Équilibre").IsChecked = true; Press(apply);
+            True(text("PowerStatus").StartsWith("Impossible : "), text("PowerStatus")); Equal(true, apply.IsEnabled); Equal("Choisi dans Windows, sur secteur : Performances élevées (mode de gestion)", text("PowerNow"));
             power.Refuses = false; Press(restore);
-            Equal(PowerModes.Normal, power.Modes[0]); Equal(FakePower.Balanced, power.Current); Equal("Équilibré", ticked()); Equal("Mode d'origine remis.", text("PowerStatus")); Equal(Visibility.Collapsed, restore.Visibility);
+            Equal(PowerModes.Normal, power.Modes[0]); Equal(FakePower.Balanced, power.Current); Equal("Équilibre", ticked()); Equal("Mode d'origine remis.", text("PowerStatus")); Equal(Visibility.Collapsed, restore.Visibility);
+
+            // Économiseur d'énergie : la page prévient que le mode choisi ne compte pas, puis se tait. Rien n'est changé dans Windows.
+            Func<bool> blocked = () => Part<TextBlock>(ui, "PowerBlocked").Visibility == Visibility.Visible;
+            int writes = power.Writes;
+            Equal(false, blocked()); power.SaverOn = true; ui.Update(none); Equal(true, blocked()); Equal("Équilibre", ticked());
+            PowerLine(ui, "Performances élevées (mode de gestion)").IsChecked = true; Equal(false, blocked()); // pas constaté pour un mode de gestion : rien n'est affirmé
+            PowerLine(ui, "Performances élevées").IsChecked = true; Equal(true, blocked()); Press(apply); Equal(true, blocked()); Equal("Performances élevées", ticked());
+            power.SaverOn = false; ui.Update(none); Equal(false, blocked()); Press(restore); Equal(writes + 2, power.Writes);
 
             // Sans batterie, il n'est jamais question de secteur.
             power.HasBattery = false; ui.Update(none);
-            Equal("Choisi dans Windows : Équilibré", text("PowerNow")); Equal(Visibility.Collapsed, Part<TextBlock>(ui, "PowerNote").Visibility);
+            Equal("Choisi dans Windows : Équilibre", text("PowerNow")); Equal(Visibility.Collapsed, Part<TextBlock>(ui, "PowerNote").Visibility);
             ui.Window.Close();
         }
 
@@ -5017,8 +5027,8 @@ namespace ProcessLight.Tests
         {
             var b = new Bench("remise-alim", Config);
             Equal(false, b.Words.Contains("Mode d'alimentation")); // jamais changé : la ligne n'apparaît pas
-            b.Modes.Apply(ModeLine(b.Modes, "Performances élevées"));
-            Equal("Mode d'origine remis : Équilibré sur secteur, Meilleure efficacité énergétique sur batterie.", b.Step("Mode d'alimentation").Text);
+            b.Modes.Apply(ModeLine(b.Modes, "Performances élevées (mode de gestion)"));
+            Equal("Mode d'origine remis : Équilibre sur secteur, Meilleure efficacité d'alimentation sur batterie.", b.Step("Mode d'alimentation").Text);
             Equal(ResetState.Planned, b.Step("Mode d'alimentation").State); Equal(FakePower.High, b.Power.Current);
 
             // Refusé, ProcessLight relancé, puis accepté : la demande va jusqu'au bout.
@@ -5028,7 +5038,7 @@ namespace ProcessLight.Tests
             Equal(true, b.Reset.Finished); Equal("Fait", b.Step("Mode d'alimentation").Word); Equal(FakePower.Balanced, b.Power.Current);
 
             // Changé à nouveau : ce n'est plus terminé.
-            b.Modes.Apply(ModeLine(b.Modes, "Meilleures performances")); Equal(ResetState.Planned, b.Step("Mode d'alimentation").State); Equal(false, b.Reset.Finished);
+            b.Modes.Apply(ModeLine(b.Modes, "Performances élevées")); Equal(ResetState.Planned, b.Step("Mode d'alimentation").State); Equal(false, b.Reset.Finished);
             b.Keys.Dispose();
         }
 
@@ -5942,7 +5952,8 @@ namespace ProcessLight.Tests
             // Ce PC : rien changé, un choix en attente, appliqué, puis en petite fenêtre avec le bouton de mise à jour.
             Part<RadioButton>(ui, "NavPc").IsChecked = true; power.Current = FakePower.Balanced; ui.Update(programs);
             ui.Window.Width = 1060; ui.Window.Height = 720; Capture(ui, folder, "19-ce-pc");
-            PowerLine(ui, "Meilleures performances").IsChecked = true; Capture(ui, folder, "19-ce-pc-choix");
+            PowerLine(ui, "Performances élevées").IsChecked = true; Capture(ui, folder, "19-ce-pc-choix");
+            power.SaverOn = true; ui.Update(programs); Capture(ui, folder, "19-ce-pc-economiseur"); power.SaverOn = false; ui.Update(programs);
             Press(Part<Button>(ui, "PowerApply")); Capture(ui, folder, "19-ce-pc-applique");
             updater.Check(); Settle(ui); ui.Window.Width = ui.Window.MinWidth; ui.Window.Height = ui.Window.MinHeight; Capture(ui, folder, "19-ce-pc-petite-fenetre");
             // Les processus : mesurés, dépliés, puis en petite et en grande fenêtre.

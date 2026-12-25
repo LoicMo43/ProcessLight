@@ -151,7 +151,7 @@ namespace ProcessLight
         private readonly PowerModes powerModes;
         private readonly FrameworkElement pcPane;
         private readonly StackPanel powerChoices;
-        private readonly TextBlock powerNow, powerNote, powerStatus;
+        private readonly TextBlock powerNow, powerNote, powerBlocked, powerStatus;
         private readonly Button powerApply, powerRestore;
         /// <summary>Mode choisi dans la liste et pas encore appliqué.</summary>
         private PowerChoice powerPicked;
@@ -294,6 +294,7 @@ namespace ProcessLight
             powerChoices = Find<StackPanel>("PowerChoices");
             powerNow = Find<TextBlock>("PowerNow");
             powerNote = Find<TextBlock>("PowerNote");
+            powerBlocked = Find<TextBlock>("PowerBlocked");
             powerStatus = Find<TextBlock>("PowerStatus");
             powerApply = Find<Button>("PowerApply");
             powerRestore = Find<Button>("PowerRestore");
@@ -1351,7 +1352,7 @@ namespace ProcessLight
                 powerNow.Text = "Illisible : " + e.Message;
                 Tint(powerNow, "Bad");
                 powerChoices.Children.Clear();
-                powerNote.Visibility = powerRestore.Visibility = Visibility.Collapsed;
+                powerNote.Visibility = powerBlocked.Visibility = powerRestore.Visibility = Visibility.Collapsed;
                 powerApply.IsEnabled = false;
                 return;
             }
@@ -1368,6 +1369,7 @@ namespace ProcessLight
             powerNote.Text = !powerModes.HasBattery ? "" : everySource ? "Ce mode vaut sur secteur et sur batterie."
                            : other == null ? "" : "Vaut " + (powerModes.OnBattery ? "sur batterie. Sur secteur" : "sur secteur. Sur batterie") + ", Windows garde " + Proof.Quote(other) + ".";
             powerNote.Visibility = Show(powerNote.Text.Length > 0);
+            powerBlocked.Visibility = Show(powerModes.SaverOn && !everySource); // constaté pour les trois modes de Windows 11, pas essayé avec les autres
             powerApply.IsEnabled = powerPicked != null;
             powerRestore.Visibility = Show(origin != null);
             if (powerMessage != null) return;

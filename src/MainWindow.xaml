@@ -772,6 +772,7 @@
             <StackPanel>
               <TextBlock Text="Mode d'alimentation" Style="{StaticResource CardTitle}"/>
               <TextBlock x:Name="PowerNow" Style="{StaticResource Note}" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
+              <TextBlock x:Name="PowerBlocked" Style="{StaticResource Note}" Foreground="{DynamicResource AccentText}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" Text="L'économiseur d'énergie de Windows est activé : tant qu'il l'est, Windows n'applique pas le mode choisi ici. Pour le désactiver : Paramètres de Windows, Système, Alimentation, Économiseur d'énergie."/>
               <StackPanel x:Name="PowerChoices" Margin="-10,10,-10,0"/>
               <TextBlock x:Name="PowerNote" Style="{StaticResource Note}" Margin="0,10,0,0"/>
             </StackPanel>

@@ -14,6 +14,8 @@ namespace ProcessLight
         /// <summary>Ce PC a une batterie : Windows garde alors un mode pour le secteur et un autre pour la batterie.</summary>
         bool HasBattery { get; }
         bool OnBattery { get; }
+        /// <summary>L'économiseur d'énergie de Windows est activé : Windows garde alors le mode choisi en mémoire, sans l'appliquer.</summary>
+        bool SaverOn { get; }
 
         /// <summary>Les modes de gestion que Windows propose sur ce PC.</summary>
         List<Guid> Plans();
@@ -49,12 +51,12 @@ namespace ProcessLight
         // Les trois seules valeurs prévues par Microsoft (PowerSetUserConfiguredACPowerMode).
         public static readonly Guid Efficiency = new Guid("961cc777-2547-4f9d-8174-7d86181b8a7a"), Normal = Guid.Empty, Performance = new Guid("ded574b5-45a0-4f42-8737-46345c09c238");
 
-        /// <summary>Leurs noms dans les Réglages de Windows 11, dans le même ordre.</summary>
+        /// <summary>Leurs noms dans les Paramètres de Windows 11, dans le même ordre (24H2, textes 9107, 9108 et 9111 de SettingsHandlers_OneCore_BatterySaver.dll).</summary>
         private static readonly PowerChoice[] Variants =
         {
-            new PowerChoice(Balanced, Efficiency, "Meilleure efficacité énergétique", "Consomme et chauffe moins, au prix des performances."),
-            new PowerChoice(Balanced, Normal, "Équilibré", "Windows adapte la vitesse du processeur à la charge."),
-            new PowerChoice(Balanced, Performance, "Meilleures performances", "Fait passer la vitesse avant la consommation.")
+            new PowerChoice(Balanced, Efficiency, "Meilleure efficacité d'alimentation", "Consomme et chauffe moins, au prix des performances."),
+            new PowerChoice(Balanced, Normal, "Équilibre", "Windows adapte la vitesse du processeur à la charge."),
+            new PowerChoice(Balanced, Performance, "Performances élevées", "Fait passer la vitesse avant la consommation.")
         };
 
         private static readonly Dictionary<Guid, string> Effects = new Dictionary<Guid, string>
@@ -62,7 +64,7 @@ namespace ProcessLight
             { Balanced, "Windows adapte la vitesse du processeur à la charge." },
             { new Guid("a1841308-3541-4fab-bc81-f71556f20b4a"), "Bride les performances pour économiser l'énergie." },
             { new Guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"), "Garde le processeur prêt, au prix d'une plus grande consommation." },
-            { new Guid("e9a42b02-d5df-448d-aa00-03f14749eb61"), "Comme « Performances élevées », avec encore moins d'économies d'énergie." }
+            { new Guid("e9a42b02-d5df-448d-aa00-03f14749eb61"), "Comme le mode de gestion « Performances élevées », avec encore moins d'économies d'énergie." }
         };
 
         /// <summary>Ce que Windows a en mémoire. Les deux modes sont vides sur un Windows qui ne les connaît pas.</summary>
@@ -109,7 +111,7 @@ namespace ProcessLight
                 foreach (Guid plan in plans.OrderBy(p => p == Balanced ? 0 : 1))
                 {
                     if (plan == Balanced && power.HasModes) { found.AddRange(Variants); continue; }
-                    string name = power.NameOf(plan), effect;
+                    string name = NameOfPlan(plan), effect;
                     if (name != null) found.Add(new PowerChoice(plan, null, name, Effects.TryGetValue(plan, out effect) ? effect : "Mode ajouté à Windows par toi, un outil ou le fabricant du PC."));
                 }
                 return found;
@@ -129,6 +131,7 @@ namespace ProcessLight
 
         public bool HasBattery { get { return power.HasBattery; } }
         public bool OnBattery { get { return power.OnBattery; } }
+        public bool SaverOn { get { return power.SaverOn; } }
         /// <summary>Le mode que Windows prendra quand le PC passera du secteur à la batterie, ou l'inverse ; null sans batterie.</summary>
         public string OtherSource { get { return power.HasBattery && power.HasModes ? NameOfMode(power.ModeOf(!power.OnBattery)) : null; } }
 
@@ -190,9 +193,16 @@ namespace ProcessLight
         private string Describe(State state)
         {
             Guid plan = new Guid(state.Plan);
-            if (plan != Balanced || state.Mains == null) return power.NameOf(plan) ?? "Supprimé";
+            if (plan != Balanced || state.Mains == null) return NameOfPlan(plan) ?? "Supprimé";
             string mains = NameOfMode(new Guid(state.Mains)), battery = NameOfMode(new Guid(state.Battery));
             return !power.HasBattery || mains == battery ? mains : mains + " sur secteur, " + battery + " sur batterie";
+        }
+
+        /// <summary>Windows a deux « Performances élevées » : un des trois modes de Windows 11, et un ancien mode de gestion. Le second est alors précisé.</summary>
+        private string NameOfPlan(Guid plan)
+        {
+            string name = power.NameOf(plan);
+            return power.HasModes && Variants.Any(v => v.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ? name + " (mode de gestion)" : name;
         }
 
         private static string NameOfMode(Guid mode)
