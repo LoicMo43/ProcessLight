@@ -3568,7 +3568,7 @@ namespace ProcessLight.Tests
                     if (File.Exists(signal + ".grave")) throw new InvalidOperationException("panne grave");
                     if (File.Exists(signal + ".fenetre"))
                     {
-                        string order = File.ReadAllText(signal + ".fenetre"), answer = null;
+                        string order = ReadMoved(signal + ".fenetre"), answer = null;
                         Application.Current.Dispatcher.Invoke(new Action(delegate { answer = OnWindow(order); }));
                         File.Delete(signal + ".fenetre");
                         File.WriteAllText(signal + ".reponse.tmp", answer);
@@ -3595,12 +3595,20 @@ namespace ProcessLight.Tests
             return (!window.IsVisible ? "fermée" : window.WindowState == WindowState.Minimized ? "réduite" : "ouverte") + ", " + (running ? "appli en marche" : "appli fermée");
         }
 
+        /// <summary>Lit un fichier qui vient d'être renommé : Windows le garde parfois occupé un court instant.</summary>
+        private static string ReadMoved(string path)
+        {
+            for (int i = 0; ; i++)
+                try { return File.ReadAllText(path); }
+                catch (IOException) { if (i == 40) throw; Thread.Sleep(50); }
+        }
+
         private static string Ask(Process light, string signal, string order)
         {
             File.WriteAllText(signal + ".ordre", order);
             File.Move(signal + ".ordre", signal + ".fenetre");
             for (int i = 0; i < 200 && !File.Exists(signal + ".reponse"); i++) if (light.WaitForExit(50)) throw new Exception("ProcessLight s'est fermé tout seul, code 0x" + light.ExitCode.ToString("X8"));
-            string answer = File.ReadAllText(signal + ".reponse");
+            string answer = ReadMoved(signal + ".reponse");
             File.Delete(signal + ".reponse");
             return answer;
         }
