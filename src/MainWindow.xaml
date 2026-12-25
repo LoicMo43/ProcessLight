@@ -463,6 +463,7 @@
 
       <!-- Rien de sélectionné -->
       <StackPanel x:Name="EmptyPane" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="380">
+        <TextBlock x:Name="EmptyNote" FontSize="13" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,24" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         <TextBlock Text="Choisis un programme" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
         <TextBlock Style="{StaticResource Note}" TextAlignment="Center" Margin="0,8,0,0"
                    Text="Lance un jeu : il apparaît en haut de la liste. Sélectionne-le pour choisir ses cœurs."/>

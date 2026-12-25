@@ -1060,7 +1060,7 @@ namespace ProcessLight.Tests
                 open = true;
                 Part<RadioButton>(ui, "TabRules").IsChecked = true; ui.Update(new List<ProgramEntry>()); ui.Select("cs2.exe");
                 DeleteRule(ui);
-                return Part<TextBlock>(ui, "Status").Text;
+                return Part<TextBlock>(ui, "EmptyNote").Text;
             };
             Equal("Règle supprimée. ProcessLight nettoiera Steam dès qu'il sera fermé, puis effacera son dernier fichier.", delete(true));
             open = false; link.Sync(); Equal("", Launching(s));
@@ -2232,7 +2232,7 @@ namespace ProcessLight.Tests
             b.Click("Save"); b.Click("AskConfirm"); Equal(b.T.All, b.Store.Get("PioneerGame.exe").MaskValue);
             b.Ui.Update(b.Programs); b.Preset("Sans SMT"); b.Click("Save"); b.Click("AskCancel");
             b.Click("Delete"); b.Click("AskConfirm");
-            Equal(null, b.Store.Get("PioneerGame.exe")); Equal(false, b.Asking); True(Part<TextBlock>(b.Ui, "Status").Text.StartsWith("Règle supprimée."), Part<TextBlock>(b.Ui, "Status").Text);
+            Equal(null, b.Store.Get("PioneerGame.exe")); Equal(false, b.Asking); True(Part<TextBlock>(b.Ui, "EmptyNote").Text.StartsWith("Règle supprimée."), Part<TextBlock>(b.Ui, "EmptyNote").Text);
 
             // Une appli, ouverte puis fermée.
             b.Ui.Update(b.Programs); b.Ui.Select("Discord.exe"); b.Click("Delete");
@@ -2246,6 +2246,53 @@ namespace ProcessLight.Tests
             Equal("Discord.exe", b.Store.All().Single().Exe);
             b.Click("Delete"); Equal(true, b.Asking); b.Store.Delete("Discord.exe"); b.Ui.Update(b.Programs); Equal(false, b.Asking);
             b.Ui.Window.Close();
+        }
+
+        /// <summary>Le panneau de droite suit la colonne : une règle supprimée qui n'y est plus n'y laisse rien, à part la réponse au clic.</summary>
+        private static void Test_regle_supprimee_disparait_aussi_du_panneau_de_droite()
+        {
+            const string exe = "applipanneau.exe";
+            Topology t = Topology.Detect();
+            RuleStore s = Store("supprimer-panneau");
+            var engine = new Engine(s, t);
+            MainWindow ui = Ui(Watching(s, engine, new SteamLink(s, s.DataDirectory, null, () => false, id => false), t), Short("supprimer-panneau", new FakePower()));
+            Func<string, bool> visible = name => Part<FrameworkElement>(ui, name).Visibility == Visibility.Visible;
+            Func<bool> listed = () => Part<ListBox>(ui, "List").Items.Cast<Row>().Any(r => r.Exe == exe);
+            Action delete = delegate
+            {
+                s.Save(new Rule { Exe = exe, Title = "Panneau", MaskValue = 3 });
+                ui.Update(engine.Tick()); ui.Select(exe);
+                Equal(true, listed()); Equal(true, visible("DetailPane")); Equal(true, visible("ProofCard"));
+                DeleteRule(ui); Equal(null, s.Get(exe));
+            };
+            Action<string> gone = delegate(string answer)
+            {
+                Equal(false, listed()); Equal(false, visible("DetailPane")); Equal(true, visible("EmptyPane"));
+                Equal(true, visible("EmptyNote")); Equal(answer, Part<TextBlock>(ui, "EmptyNote").Text); // la réponse au clic reste à l'écran
+                ui.Update(engine.Tick()); Equal(false, visible("DetailPane")); // le passage suivant ne le ramène pas
+            };
+
+            // Onglet « Règles » : il quitte la colonne, qu'il soit fermé ou ouvert.
+            Part<RadioButton>(ui, "TabRules").IsChecked = true;
+            delete(); gone("Règle supprimée.");
+            Process app = Fake(exe, "--dormir 30");
+            delete(); gone("Règle supprimée, cœurs d'origine rendus."); Equal(t.All, Mask(app));
+
+            // Onglet « Ouverts » : il tourne en fond, seule sa règle le montrait.
+            Part<RadioButton>(ui, "TabOpen").IsChecked = true;
+            delete(); gone("Règle supprimée, cœurs d'origine rendus.");
+
+            // Encore dans la colonne : sa page reste, sans règle.
+            Part<CheckBox>(ui, "ShowAll").IsChecked = true;
+            delete();
+            Equal(true, listed()); Equal(true, visible("DetailPane")); Equal(false, visible("EmptyPane")); Equal(false, visible("ProofCard")); Equal(false, visible("Delete"));
+            Equal(exe, ((Row)Part<ListBox>(ui, "List").SelectedItem).Exe); Equal("Règle supprimée, cœurs d'origine rendus.", Part<TextBlock>(ui, "Status").Text);
+
+            // Choisir un programme puis revenir à la page vide : l'ancienne réponse n'y est plus.
+            Part<RadioButton>(ui, "TabRules").IsChecked = true;
+            delete(); Equal(true, visible("EmptyNote")); Part<RadioButton>(ui, "TabOpen").IsChecked = true; ui.Select(exe); Equal(false, visible("EmptyNote"));
+            KillAll("applipanneau");
+            ui.Window.Close();
         }
 
         /// <summary>Ce qui est confirmé est toujours ce qui est écrit dans le message.</summary>
@@ -4206,7 +4253,7 @@ namespace ProcessLight.Tests
             {
                 ui.Update(engine.Tick()); ui.Select(exe);
                 DeleteRule(ui);
-                return Part<TextBlock>(ui, "Status").Text;
+                return Part<TextBlock>(ui, "EmptyNote").Text;
             };
             Part<RadioButton>(ui, "TabRules").IsChecked = true;
             Equal("Règle supprimée, cœurs d'origine rendus.", delete("messageconnu.exe")); Equal(t.All, Mask(known));

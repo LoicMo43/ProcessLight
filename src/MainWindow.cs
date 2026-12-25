@@ -117,7 +117,7 @@ namespace ProcessLight
         private readonly Image dIcon;
         private readonly ListBox list;
         private readonly TextBox search, steamLine;
-        private readonly TextBlock searchHint, listEmpty, dTitle, dExe, blockedText, coresCount, modeNote, launchWait, launcherText, launcherNote, lockNote, status, steamState;
+        private readonly TextBlock searchHint, listEmpty, dTitle, dExe, blockedText, coresCount, modeNote, launchWait, launcherText, launcherNote, lockNote, status, emptyNote, steamState;
         private readonly ProofView proofView, shortProof;
         private readonly RadioButton tabRules, modeNormal, modeProtected, viaSteam, viaLauncher;
         private readonly CheckBox showAll, autoStart, coreLock;
@@ -246,6 +246,7 @@ namespace ProcessLight
             shortProof = new ProofView(this, "Short");
             actionBar = Find<FrameworkElement>("ActionBar");
             status = Find<TextBlock>("Status");
+            emptyNote = Find<TextBlock>("EmptyNote");
             save = Find<Button>("Save");
             delete = Find<Button>("Delete");
             askPane = Find<FrameworkElement>("AskPane");
@@ -880,6 +881,14 @@ namespace ProcessLight
             Tint(status, bad ? "Bad" : "Text");
         }
 
+        /// <summary>Pareil quand plus aucun programme n'est choisi. Le message part dès que la partie droite montre autre chose.</summary>
+        private void SayEmpty(string text, bool bad)
+        {
+            emptyNote.Text = text;
+            Tint(emptyNote, bad ? "Bad" : "Text");
+            emptyNote.Visibility = Visibility.Visible;
+        }
+
         // ---- Actions ----
 
         /// <summary>La règle que donnent les choix à l'écran.</summary>
@@ -977,12 +986,19 @@ namespace ProcessLight
             pendingMask = topology.All;
             pendingLock = false;
             Update(latest);
-            if (current.Count > 0) Select(selected); // sans règle, il retrouve le classement constaté : « Appli » ne doit pas rester coché sur un jeu
+            Action<string, bool> say = Say;
+            if (list.SelectedItem != null) Select(selected); // sans règle, il retrouve le classement constaté : « Appli » ne doit pas rester coché sur un jeu
+            else // seule sa règle le montrait dans la colonne : il ne doit rien en rester à droite non plus
+            {
+                selected = null;
+                ShowPane(emptyPane);
+                say = SayEmpty;
+            }
             string owner = rule.Protected ? rule.LauncherName : rule.Title;
-            if (back.Any(b => b.Result == ApplyResult.Denied)) Say("Règle supprimée, mais Windows refuse de rendre ses cœurs à " + owner + ". Ferme-le puis rouvre-le.", true);
-            else if (back.Any(b => b.Unknown)) Say("Règle supprimée. Cœurs d'origine inconnus : tous les cœurs sont rendus" + (rule.Protected ? " à " + owner : "") + ".");
-            else if (back.Count > 0) Say("Règle supprimée, cœurs d'origine rendus" + (rule.Protected ? " à " + owner : "") + ".");
-            else Say("Règle supprimée." + Rest(rule));
+            if (back.Any(b => b.Result == ApplyResult.Denied)) say("Règle supprimée, mais Windows refuse de rendre ses cœurs à " + owner + ". Ferme-le puis rouvre-le.", true);
+            else if (back.Any(b => b.Unknown)) say("Règle supprimée. Cœurs d'origine inconnus : tous les cœurs sont rendus" + (rule.Protected ? " à " + owner : "") + ".", false);
+            else if (back.Count > 0) say("Règle supprimée, cœurs d'origine rendus" + (rule.Protected ? " à " + owner : "") + ".", false);
+            else say("Règle supprimée." + Rest(rule), false);
         }
 
         /// <summary>Pourquoi le fichier de lancement de cette règle supprimée est encore là, s'il l'est.</summary>
@@ -1488,6 +1504,7 @@ namespace ProcessLight
         private void ShowPane(FrameworkElement pane)
         {
             if (pane != detailPane) CloseAsk();
+            emptyNote.Visibility = Visibility.Collapsed;
             foreach (FrameworkElement p in new[] { emptyPane, detailPane, importPane }) p.Visibility = Show(p == pane);
         }
 
