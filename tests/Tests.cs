@@ -562,13 +562,13 @@ namespace ProcessLight.Tests
             Equal(Kind.Protected, engine.Tick().Single(e => e.Exe == "lanceurbiblio.exe").Kind);
             Equal(t.All, Mask(launcher)); Equal(true, engine.IsGameFile(file)); Equal(false, engine.IsGameFile(self)); Equal(LauncherState.IsGame, engine.LauncherOf("jeubiblio.exe").State);
             Proof proof = Proof.Of(rule, new ProgramEntry { Exe = rule.Exe, Title = rule.Title }, null, engine.LauncherOf("jeubiblio.exe"), SteamLinkState.Manual, t);
-            Equal(Verdict.Problem, proof.Verdict); Equal("Sans effet", proof.Word); True(proof.How.Contains("rangé avec tes jeux"), proof.How);
+            Equal(Verdict.Problem, proof.Verdict); Equal("Sans effet", proof.Word); True(proof.How.Contains("rangé avec vos jeux"), proof.How);
             // Et il ne se choisit plus : la page le dit, et garde le launcher d'avant.
             s.Save(new Rule { Exe = "jeubiblio.exe", Title = "Jeu", Protected = true, MaskValue = 3, Launcher = "epic" });
             MainWindow ui = Ui(Watching(s, engine, new SteamLink(s, s.DataDirectory, null, () => false, id => false), t), Short("launcher-biblio", new FakePower()));
             ui.Update(engine.Tick()); Part<RadioButton>(ui, "TabRules").IsChecked = true; ui.Select("jeubiblio.exe");
             ui.ChooseLauncher(file);
-            True(Part<TextBlock>(ui, "Status").Text.StartsWith("Ce fichier est rangé avec tes jeux"), Part<TextBlock>(ui, "Status").Text); Equal(false, Part<Button>(ui, "Save").IsEnabled);
+            True(Part<TextBlock>(ui, "Status").Text.StartsWith("Ce fichier est rangé avec vos jeux"), Part<TextBlock>(ui, "Status").Text); Equal(false, Part<Button>(ui, "Save").IsEnabled);
             ui.ChooseLauncher(self);
             Equal(true, Part<Button>(ui, "Save").IsEnabled); // ailleurs, le choix reste libre
             ui.Window.Close();
@@ -613,15 +613,15 @@ namespace ProcessLight.Tests
             Func<string> note = () => Part<TextBlock>(ui, "ModeNote").Text;
             ui.Select("wallpaper64.exe");
             Equal(true, Part<RadioButton>(ui, "ModeProtected").IsChecked); Equal(true, Part<RadioButton>(ui, "ViaSteam").IsChecked);
-            True(note().StartsWith("Il est rangé avec tes jeux Steam") && note().Contains("Si tu veux régler ce logiciel, choisis « Appli »"), note());
+            True(note().StartsWith("Il est rangé avec vos jeux Steam") && note().Contains("Pour régler ce logiciel, choisissez « Appli »"), note());
             // L'utilisateur corrige : c'est un logiciel.
             Equal(true, Part<RadioButton>(ui, "ModeNormal").IsEnabled);
             Part<RadioButton>(ui, "ModeNormal").IsChecked = true;
             True(!note().Contains("rangé avec"), note());
             ui.Select("autre.exe");
-            Equal(true, Part<RadioButton>(ui, "ViaLauncher").IsChecked); True(note().StartsWith("Il est rangé avec tes jeux Epic Games"), note());
+            Equal(true, Part<RadioButton>(ui, "ViaLauncher").IsChecked); True(note().StartsWith("Il est rangé avec vos jeux Epic Games"), note());
             // Un jeu : « Appli » ne se choisit pas, même si une ancienne règle le dit, et enregistrer en fait un jeu protégé.
-            Equal(false, Part<RadioButton>(ui, "ModeNormal").IsEnabled); True(!note().Contains("choisis « Appli »"), note());
+            Equal(false, Part<RadioButton>(ui, "ModeNormal").IsEnabled); True(!note().Contains("choisissez « Appli »"), note());
             s.Save(new Rule { Exe = "autre.exe", Title = "Jeu Epic", MaskValue = 3 });
             ui.Update(programs); ui.Select("autre.exe");
             Equal(true, Part<RadioButton>(ui, "ModeProtected").IsChecked); Equal(false, Part<RadioButton>(ui, "ModeNormal").IsEnabled);
@@ -712,7 +712,7 @@ namespace ProcessLight.Tests
             List<ResetStep> plan = b.Reset.Look(b.Engine.Tick());
             True(plan.All(s => s.State == ResetState.Planned && s.Word == ""), "tout est annoncé");
             Equal("3 règles supprimées : Appli, Counter-Strike 2 et Jeu. Cœurs rendus tout de suite à Appli et Lanceurremise.", plan[0].Text);
-            Equal("Ligne de ProcessLight retirée des options de lancement pour Counter-Strike 2. Tes autres options restent.", plan[1].Text);
+            Equal("Ligne de ProcessLight retirée des options de lancement pour Counter-Strike 2. Vos autres options sont conservées.", plan[1].Text);
             Equal("Valeurs d'origine remises : Automatique sur secteur, Préférer les processeurs efficaces sur batterie (mode «\u00A0Utilisation normale\u00A0»), Automatique (mode «\u00A0Performances élevées\u00A0»). Raccourcis Alt+V et Alt+X coupés.", plan[2].Text);
             True(plan[3].Text.StartsWith("Supprimés : «\u00A0") && plan[3].Text.Contains("«\u00A0renommé\u00A0»") && !plan[3].Text.Contains("Autre"), plan[3].Text);
             Equal("Désactivé en dernier, une fois le reste terminé.", plan[4].Text);
@@ -791,7 +791,7 @@ namespace ProcessLight.Tests
             b.Power.Refuses = true; Refuse(app, true);
             b.Reset.Start(b.Engine.Tick());
             Equal("Règles et cœurs : Reste, Steam : Rien à changer, Threads courts : Bloqué, Démarrage avec Windows : Reste", b.Words);
-            Equal("Applirefusremise garde encore les cœurs de sa règle. Ferme-le, puis rouvre-le.", b.Step("Règles et cœurs").Text);
+            Equal("Applirefusremise garde encore les cœurs de sa règle. Fermez-le, puis rouvrez-le.", b.Step("Règles et cœurs").Text);
             Equal(new System.ComponentModel.Win32Exception(5).Message, b.Step("Threads courts").Text);
             b.Watch.Pass(false); True(b.Watch.Current.Single().Text.StartsWith("ProcessLight n'arrive pas à tout remettre comme avant : "), "le refus se voit aussi sur l'icône");
             Equal(true, b.Startup.Registered);
@@ -848,7 +848,7 @@ namespace ProcessLight.Tests
             File.WriteAllText(shortcuts, "\x00shortcuts\x00" + entry("Émulateur", b.Store.SteamLine("cs2.exe")) + entry("Sans rapport", "-plein") + "\x08\x08");
             b.Reset.Start(new ProgramEntry[0]);
             Equal(false, b.Reset.Finished);
-            Equal("À faire à la main dans Steam pour le jeu n° 440 et Émulateur : clic droit, Propriétés, Options de lancement, puis efface la ligne de ProcessLight.", b.Step("Steam").Text);
+            Equal("À faire manuellement dans Steam pour le jeu n° 440 et Émulateur : clic droit, Propriétés, Options de lancement, puis effacez la ligne de ProcessLight.", b.Step("Steam").Text);
             Equal(false, b.Reset.WaitsForSteam); // redémarrer Steam n'y changerait rien
             DateTime written = File.GetLastWriteTimeUtc(account);
             b.Pass(); b.Pass();
@@ -1131,7 +1131,7 @@ namespace ProcessLight.Tests
             // Annuler ne change rien.
             Press(Part<Button>(ui, "OpenReset"));
             True(visible("ResetPane") && !visible("SettingsList") && visible("ResetExportCard") && visible("ResetConfirm") && !visible("ResetDoneCard") && !visible("ResetSteamCard"), "page de confirmation");
-            Equal(", , Rien à changer, ", list()); True(text("ResetLead").Contains("Rien n'est fait avant que tu confirmes"), text("ResetLead"));
+            Equal(", , Rien à changer, ", list()); True(text("ResetLead").Contains("Rien n'est fait avant votre confirmation"), text("ResetLead"));
             Press(Part<Button>(ui, "ResetBack"));
             True(!visible("ResetPane") && visible("SettingsList") && b.Store.All().Count == 1 && !b.Reset.Asked, "rien n'a changé");
 
@@ -1185,7 +1185,7 @@ namespace ProcessLight.Tests
             "kernel32 CloseHandle CreateFile CreateJobObject GetFinalPathNameByHandle GetLogicalProcessorInformation GetProcessAffinityMask GetProcessTimes GlobalMemoryStatusEx LocalFree OpenJobObject OpenProcess QueryDosDevice QueryInformationJobObject SetInformationJobObject SetProcessAffinityMask SetProcessWorkingSetSize",
             "ntdll NtQuerySystemInformation",
             "pdh PdhAddEnglishCounter PdhCloseQuery PdhCollectQueryData PdhGetFormattedCounterArray PdhOpenQuery",
-            "powrprof PowerEnumerate PowerGetActiveScheme PowerGetUserConfiguredACPowerMode PowerGetUserConfiguredDCPowerMode PowerReadACValueIndex PowerReadDCValueIndex PowerReadFriendlyName PowerSetActiveScheme PowerSetUserConfiguredACPowerMode PowerSetUserConfiguredDCPowerMode PowerSettingRegisterNotification PowerSettingUnregisterNotification PowerWriteACValueIndex PowerWriteDCValueIndex",
+            "powrprof PowerDeleteScheme PowerEnumerate PowerGetActiveScheme PowerGetUserConfiguredACPowerMode PowerGetUserConfiguredDCPowerMode PowerImportPowerScheme PowerReadACValueIndex PowerReadDCValueIndex PowerReadFriendlyName PowerSetActiveScheme PowerSetUserConfiguredACPowerMode PowerSetUserConfiguredDCPowerMode PowerSettingRegisterNotification PowerSettingUnregisterNotification PowerWriteACValueIndex PowerWriteDCValueIndex",
             "user32 DestroyIcon EnumWindows GetWindow GetWindowLongPtrW GetWindowThreadProcessId IsWindowVisible PrivateExtractIcons RegisterHotKey UnregisterHotKey"
         };
         /// <summary>Pareil pour le verrou, qui démarre le jeu.</summary>
@@ -1223,7 +1223,7 @@ namespace ProcessLight.Tests
         {
             // Le programme qui sera publié, pas sa copie rangée dans celui des tests, et le verrou tel qu'il en sort.
             Assembly app = Assembly.Load(File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(self), "ProcessLight.exe"))), locker;
-            Equal("MainWindow.xaml ProcessLight.Verrou.exe processlight.ico", string.Join(" ", app.GetManifestResourceNames().OrderBy(n => n, StringComparer.Ordinal))); // pas d'autre programme caché dedans
+            Equal("MainWindow.xaml ProcessLight.Verrou.exe ProcessLight.pow processlight.ico", string.Join(" ", app.GetManifestResourceNames().OrderBy(n => n, StringComparer.Ordinal))); // pas d'autre programme caché dedans
             using (Stream program = app.GetManifestResourceStream(RuleStore.LockName))
             using (var copy = new MemoryStream()) { program.CopyTo(copy); locker = Assembly.Load(copy.ToArray()); }
 
@@ -1512,7 +1512,7 @@ namespace ProcessLight.Tests
             True(plan.All(i => i.Chosen), "tout est proposé");
             Equal("Nouvelle\nAdaptée à ce processeur : c'était 2 à 11 sur l'autre", plan[1].Note);
             Equal("Threads 4 à 7 sur 12, jeu lancé par Steam", plan[4].Sub);
-            Equal("Suspendue tant que tu ne choisis pas ses cœurs : faite pour 12 threads, il y en a 16", plan[4].Warning); Equal("Nouvelle", plan[4].Note);
+            Equal("Suspendue tant que ses cœurs ne sont pas choisis : faite pour 12 threads, il y en a 16", plan[4].Warning); Equal("Nouvelle", plan[4].Note);
             b.Import(plan.Select(i => i.Rule));
             Equal(x3d.All, b.Get("tous.exe").MaskValue);
             Equal(x3d.WithoutCore0, b.Get("sans0.exe").MaskValue);
@@ -1974,7 +1974,7 @@ namespace ProcessLight.Tests
             s.Save(LockRule("jeu.exe", t));
             trace("FFFC", -60);
             Proof proof = Check(s, t, game);
-            Equal(Verdict.Waiting, proof.Verdict); True(proof.How.Contains("sans le verrou") && proof.Next.StartsWith("Tu as changé la règle depuis."), proof.Sentence);
+            Equal(Verdict.Waiting, proof.Verdict); True(proof.How.Contains("sans le verrou") && proof.Next.StartsWith("Vous avez changé la règle depuis."), proof.Sentence);
             trace("FFFC echec 5", -60); Equal(Verdict.Waiting, Check(s, t, game).Verdict); // raté, mais la règle a été enregistrée depuis
             trace("FFFC verrou", 5);
             proof = Check(s, t, game);
@@ -2210,7 +2210,7 @@ namespace ProcessLight.Tests
 
             // Aucun launcher choisi : le jeu serait enregistré comme un jeu Steam, autant le dire.
             b.Ui.Select("PioneerGame.exe"); Part<RadioButton>(b.Ui, "ViaLauncher").IsChecked = true; b.Preset("Tous"); b.Click("Save");
-            True(b.Message.Contains("Tu n'as pas choisi son launcher"), b.Message);
+            True(b.Message.Contains("Vous n'avez pas choisi son launcher"), b.Message);
             b.Ui.Window.Close();
         }
 
@@ -2626,14 +2626,14 @@ namespace ProcessLight.Tests
                     while (DateTime.Now < open.StartTime.AddSeconds(0.5)) Thread.Sleep(50); // sur une machine rapide, le jeu naîtrait avant le raccourci
                 }
                 proof = ProofNow(s, t, engine, "jeuv3.exe"); Equal(true, s.LastLaunch("jeuv3.exe").Locked); Equal(0UL, engine.LauncherOf("jeuv3.exe").Held); // le second est verrouillé, pas le premier
-                if (longAgo) { Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); True(proof.Next.Contains("launcherv3 était déjà ouvert quand tu as demandé le verrou") && proof.Next.Contains("Ferme complètement launcherv3"), proof.Sentence); }
+                if (longAgo) { Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); True(proof.Next.Contains("launcherv3 était déjà ouvert quand vous avez demandé le verrou") && proof.Next.Contains("Fermez complètement launcherv3"), proof.Sentence); }
                 else Equal(Verdict.Waiting, proof.Verdict);
                 File.WriteAllText(signal + 1, "");
                 Equal(all, Escapes(report).Single()[1]); // le jeu s'échappe : c'est exactement ce qui ne doit pas être caché
                 proof = ProofNow(s, t, engine, "jeuv3.exe");
                 // Ouverts à moins de cinq secondes d'écart, on ne sait plus lequel des deux le raccourci a verrouillé.
                 Equal(longAgo ? "Sans verrou" : "Pas de preuve", proof.Word); Equal(longAgo ? Verdict.Problem : Verdict.Waiting, proof.Verdict); True(!proof.How.Contains("avec le verrou"), proof.How);
-                if (longAgo) True(proof.Next.Contains("launcherv3 était déjà ouvert quand tu as demandé le verrou"), proof.Sentence);
+                if (longAgo) True(proof.Next.Contains("launcherv3 était déjà ouvert quand vous avez demandé le verrou"), proof.Sentence);
                 KillAll("launcherv3"); // il se ferme, puis le jeu aussi : ce qui s'est passé reste affiché
                 if (longAgo) { Equal(proof.Sentence, ProofNow(s, t, engine, "jeuv3.exe").Sentence); KillAll("jeuv3"); Equal(proof.Sentence, ProofNow(s, t, engine, "jeuv3.exe").Sentence); }
                 KillAll("jeuv3"); File.Delete(signal + 1);
@@ -2687,7 +2687,7 @@ namespace ProcessLight.Tests
                 if (!closes) { engine.Tick(); Equal(null, s.LastTrace(s.Get("jeuv4.exe"))); } // un seul passage : on ne l'accuse pas encore
                 proof = ProofNow(s, t, engine, "jeuv4.exe");
                 Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); Equal("Rien", proof.Seen);
-                True(proof.How.Contains("par servicev4.exe, hors du verrou de launcherv4") && proof.Next.Contains("Si tu l'as lancé depuis launcherv4, un autre programme le démarre à sa place"), proof.Sentence);
+                True(proof.How.Contains("par servicev4.exe, hors du verrou de launcherv4") && proof.Next.Contains("Si vous l'avez lancé depuis launcherv4, un autre programme le démarre à sa place"), proof.Sentence);
                 KillAll("jeuv4"); if (!closes) { opened.Kill(); opened.WaitForExit(2000); }
                 Equal(proof.Sentence, ProofNow(s, t, engine, "jeuv4.exe").Sentence); // de retour sur le Bureau, on voit encore pourquoi
             }
@@ -2803,7 +2803,7 @@ namespace ProcessLight.Tests
             byte[] refusing = File.ReadAllBytes(stub); int size = File.ReadAllBytes(program).Length; True(refusing.Length <= size, "taille");
             Array.Resize(ref refusing, size); File.WriteAllBytes(program, refusing);
             var engine = new Engine(s, t); engine.Tick();
-            string launcher = Role("launcherv7.exe", "--lancer-quand", Path.Combine(work, "signal-v7-"), Copy("jeuv7.exe"), "0", Rebel(report)), never = "ProcessLight ne demande jamais ces droits : le verrou ne peut pas marcher ici.";
+            string launcher = Role("launcherv7.exe", "--lancer-quand", Path.Combine(work, "signal-v7-"), Copy("jeuv7.exe"), "0", Rebel(report)), never = "ProcessLight ne demande jamais ces droits : le verrou ne peut pas fonctionner ici.";
             DoubleClick(s, "jeuv7.exe", launcher); WaitFor("launcherv7", 1); Thread.Sleep(600);
             Equal(1, Mine("launcherv7").Count); // il s'ouvre quand même, une seule fois
             Proof seen = ProofNow(s, t, engine, "jeuv7.exe");
@@ -2824,7 +2824,7 @@ namespace ProcessLight.Tests
             Rule rule = s.Get("jeuv7.exe");
             var status = new LauncherStatus { State = LauncherState.Denied, ReadAt = DateTime.Now, Masks = new List<ulong> { t.All }, LockRefusal = 100740 };
             Proof proof = Check(s, t, new ProgramEntry { Exe = rule.Exe, Title = rule.Title }, status);
-            Equal("Sans verrou", proof.Word); True(proof.Next.EndsWith("ProcessLight ne demande jamais ces droits : le verrou ne peut pas marcher ici."), proof.Next);
+            Equal("Sans verrou", proof.Word); True(proof.Next.EndsWith("ProcessLight ne demande jamais ces droits : le verrou ne peut pas fonctionner ici."), proof.Next);
         }
 
         private static void Test_verrou_launcher_ProcessLight_ferme_ou_relance()
@@ -2898,7 +2898,7 @@ namespace ProcessLight.Tests
             Equal(t.WithoutCore0, b.Engine.LauncherOf("jeuv10.exe").Held);
             b.Reset.Start(b.Engine.Tick()); b.Pass();
             Equal(false, File.Exists(link)); Equal(0, b.Store.All().Count);
-            True(b.Step("Règles et cœurs").Text.Contains("garde encore les cœurs de sa règle. Ferme-le, puis rouvre-le."), b.Step("Règles et cœurs").Text); // impossible à rendre : c'est dit, pas caché
+            True(b.Step("Règles et cœurs").Text.Contains("garde encore les cœurs de sa règle. Fermez-le, puis rouvrez-le."), b.Step("Règles et cœurs").Text); // impossible à rendre : c'est dit, pas caché
             Equal(false, b.Reset.Finished); Equal(t.WithoutCore0, Mask(open));
             KillAll("launcherv10"); b.Pass(); b.Pass();
             Equal(true, b.Reset.Finished); Equal(false, File.Exists(Path.Combine(b.Store.LaunchDirectory, RuleStore.LockName)));
@@ -2926,19 +2926,19 @@ namespace ProcessLight.Tests
             foreach (string locked in new[] { null, RuleStore.LockUnseen, RuleStore.LockMissed + " 5" })
             {
                 proof = seen(-60, locked, 0xFFFC); // option allumée pendant la partie : rien de rouge, rien de vert
-                Equal(Verdict.Waiting, proof.Verdict); True(proof.Next.StartsWith("Tu as changé la règle depuis."), proof.Sentence);
+                Equal(Verdict.Waiting, proof.Verdict); True(proof.Next.StartsWith("Vous avez changé la règle depuis."), proof.Sentence);
             }
             proof = seen(5, RuleStore.LockLate, 0xFFFC);
-            Equal("Sans verrou", proof.Word); True(proof.Next.Contains("BSG était déjà ouvert quand tu as demandé le verrou"), proof.Sentence);
+            Equal("Sans verrou", proof.Word); True(proof.Next.Contains("BSG était déjà ouvert quand vous avez demandé le verrou"), proof.Sentence);
             // Né hors du groupe : ses cœurs sont inconnus, et le programme qui l'a démarré est nommé, espaces compris.
             proof = seen(5, RuleStore.LockOutside + " Service du jeu.exe", 0);
             Equal("Sans verrou", proof.Word); Equal(Verdict.Problem, proof.Verdict); Equal("Rien", proof.Seen); True(proof.How.Contains("par Service du jeu.exe, hors du verrou de BSG"), proof.How);
             proof = seen(5, RuleStore.LockOutside, 0);
             Equal("Sans verrou", proof.Word); True(proof.How.Contains("hors du verrou de BSG") && !proof.How.Contains(" par "), proof.How);
             proof = seen(5, RuleStore.LockOutside + " explorer.exe", 0);
-            True(proof.Next.StartsWith("Lance-le depuis BSG"), proof.Sentence);
+            True(proof.Next.StartsWith("Lancez-le depuis BSG"), proof.Sentence);
             Equal(Verdict.Waiting, seen(-60, RuleStore.LockOutside + " a.exe", 0).Verdict); // règle changée depuis
-            True(seen(5, RuleStore.LockMissed + " 100740", 0).Next.EndsWith("le verrou ne peut pas marcher ici."), "raison gardée sans les cœurs");
+            True(seen(5, RuleStore.LockMissed + " 100740", 0).Next.EndsWith("le verrou ne peut pas fonctionner ici."), "raison gardée sans les cœurs");
             // Partie finie sans le verrou : elle ne compte pas comme une réussite, et on voit encore pourquoi.
             foreach (string locked in new[] { null, RuleStore.LockLate, RuleStore.LockMissed + " 5" })
             {
@@ -2983,8 +2983,8 @@ namespace ProcessLight.Tests
             ui.Update(programs);
             foreach (string id in new[] { "riot", "xbox" }) { ui.Select("jeu" + id + ".exe"); press("Sans cœur 0"); Equal(true, Part<RadioButton>(ui, "ViaLauncher").IsChecked); Equal(false, shown("LockPane")); }
             ui.Select("jeupage.exe"); press("Sans cœur 0"); Part<RadioButton>(ui, "ViaLauncher").IsChecked = true;
-            press("BSG"); True(text("LauncherText").StartsWith("Enregistre : ProcessLight réglera BSG"), text("LauncherText"));
-            option.IsChecked = true; True(text("LauncherText").StartsWith("Enregistre, puis ouvre BSG d'ici"), text("LauncherText")); Equal(false, shown("OpenLauncher")); Equal(false, shown("MakeShortcut"));
+            press("BSG"); True(text("LauncherText").StartsWith("Enregistrez : ProcessLight réglera BSG"), text("LauncherText"));
+            option.IsChecked = true; True(text("LauncherText").StartsWith("Enregistrez, puis ouvrez BSG depuis cette page"), text("LauncherText")); Equal(false, shown("OpenLauncher")); Equal(false, shown("MakeShortcut"));
             Equal(0, s.All().Count); // rien n'est enregistré, et aucun vrai launcher n'a été touché
 
             // Règle verrouillée d'un faux launcher : un bouton l'ouvre, et aucun raccourci n'est proposé ni créé.
@@ -2992,19 +2992,19 @@ namespace ProcessLight.Tests
             Func<bool> ready = () => Part<Button>(ui, "OpenLauncher").IsEnabled;
             s.Save(LauncherRule("jeupage.exe", "Jeu page", t.WithoutCore0, "launcherpage.exe")); engine.Tick(); again();
             Equal(true, option.IsChecked); offered(); Equal(true, ready());
-            True(text("LauncherText").StartsWith("Ouvre launcherpage avec ce bouton"), text("LauncherText"));
+            True(text("LauncherText").StartsWith("Ouvrez launcherpage avec ce bouton"), text("LauncherText"));
             Role("launcherpage.exe", "--dormir", "20");
 
             // Ouvert normalement : pas de verrou, et la page le dit encore.
             Process plain = Fake("launcherpage.exe", "--dormir 20"); engine.Tick(); again();
-            offered(); Equal(false, ready()); True(text("LauncherText").Contains("Ferme-le complètement, même près de l'horloge"), text("LauncherText")); Equal(false, watch.Launchers.Single().Ready); plain.Kill(); plain.WaitForExit(2000);
+            offered(); Equal(false, ready()); True(text("LauncherText").Contains("Fermez-le complètement, y compris dans la zone de notification"), text("LauncherText")); Equal(false, watch.Launchers.Single().Ready); plain.Kill(); plain.WaitForExit(2000);
 
             // Il réclame les droits administrateur : le rouvrir n'y changera rien, la page ne le propose donc plus, même une fois tout fermé.
             Action admin = delegate
             {
                 engine.Tick(); again();
                 Equal(false, shown("OpenLauncher")); Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher")); Equal(false, watch.Launchers.Single().Ready);
-                True(text("LauncherText").StartsWith("launcherpage réclame les droits administrateur, que ProcessLight ne demande jamais") && text("LauncherText").EndsWith("Éteins « Verrouiller ces cœurs », puis enregistre."), text("LauncherText"));
+                True(text("LauncherText").StartsWith("launcherpage réclame les droits administrateur, que ProcessLight ne demande jamais") && text("LauncherText").EndsWith("Désactivez « Verrouiller ces cœurs », puis enregistrez."), text("LauncherText"));
                 True(text("ProofWord") != "Identique" && text("ProofWord") != "Identique au lancement", text("ProofWord"));
             };
             string note = Path.ChangeExtension(s.LaunchFile("jeupage.exe"), ".lance");
@@ -3018,11 +3018,11 @@ namespace ProcessLight.Tests
             Process opened = WaitFor("launcherpage", 1); engine.Tick(); again();
             Equal(t.WithoutCore0, engine.LauncherOf("jeupage.exe").Held); Equal(1, Mine("launcherpage").Count);
             Equal(0, Directory.GetFiles(Desktop(watch)).Length); // le Bureau n'a rien reçu
-            Equal(false, shown("OpenLauncher")); Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher")); Equal("Lance le jeu depuis launcherpage, comme d'habitude.", text("LauncherText"));
+            Equal(false, shown("OpenLauncher")); Equal(false, shown("MakeShortcut")); Equal(false, shown("UseLauncher")); Equal("Lancez le jeu depuis launcherpage, comme d'habitude.", text("LauncherText"));
 
             // Cœurs changés pendant qu'il est verrouillé : le réglage n'est pas proposé, il ne pourrait pas tenir.
             s.Save(LauncherRule("jeupage.exe", "Jeu page", t.WithoutSmt, "launcherpage.exe", false)); engine.Tick(); again();
-            Equal(false, shown("UseLauncher")); Equal("launcherpage est verrouillé sur d'autres cœurs. Ferme-le complètement, puis rouvre-le comme d'habitude.", text("LauncherText"));
+            Equal(false, shown("UseLauncher")); Equal("launcherpage est verrouillé sur d'autres cœurs. Fermez-le complètement, puis rouvrez-le comme d'habitude.", text("LauncherText"));
             KillAll("launcherpage"); engine.Locks.Dispose(); ui.Window.Close();
         }
 
@@ -3166,7 +3166,7 @@ namespace ProcessLight.Tests
                 DateTime now = DateTime.UtcNow;
                 RuleStore s = Store(id);
                 Watch watch = Watching(s, new Engine(s, t, null, null, FakePc(s, id)), new SteamLink(s, s.DataDirectory, null, () => false, x => false), t, () => now);
-                Func<int> alerts = () => watch.Troubles.Count(a => a.Text.StartsWith("ProcessLight n'arrive pas à retenir où sont tes launchers : "));
+                Func<int> alerts = () => watch.Troubles.Count(a => a.Text.StartsWith("ProcessLight n'arrive pas à retenir où sont vos launchers : "));
                 Action later = delegate { now = now.AddSeconds(31); watch.Pass(false); };
                 s.Save(new Rule { Exe = "jeualerte.exe", Title = "Jeu", Protected = true, MaskValue = t.WithoutCore0, Launcher = family.Id });
                 string note = Path.Combine(s.DataDirectory, "launchers.json");
@@ -3725,7 +3725,7 @@ namespace ProcessLight.Tests
             Process light = RealApp(data, work, out signal);
             True(light.WaitForExit(15000), "ProcessLight ne tourne pas sans règles");
             Equal(1, light.ExitCode);
-            True(File.ReadAllText(signal + ".messages").StartsWith("ProcessLight ne peut pas démarrer sans tes règles"), "raison donnée");
+            True(File.ReadAllText(signal + ".messages").StartsWith("ProcessLight ne peut pas démarrer sans vos règles"), "raison donnée");
             Deny(rules, false);
             Equal(before, File.ReadAllText(rules)); // rien d'écrasé
         }
@@ -3996,7 +3996,7 @@ namespace ProcessLight.Tests
             Equal(null, watch.Pass(false)); // toujours sans lire la liste des programmes
             Alert alert = watch.Current.Single();
             Equal("RustClient.exe", alert.Exe); Equal("Rust : Suspendue", alert.Title);
-            Equal("Règle faite pour 999 threads, il y en a " + Environment.ProcessorCount + ". Vérifie les cœurs et enregistre à nouveau.", alert.Text);
+            Equal("Règle faite pour 999 threads, il y en a " + Environment.ProcessorCount + ". Vérifiez les cœurs et enregistrez à nouveau.", alert.Text);
             int told = watch.News.Count;
             for (int i = 0; i < 30; i++) { now = now.AddSeconds(3); watch.Pass(false); told += watch.News.Count; }
             Equal(1, told); // une seule notification, l'icône garde son point rouge
@@ -4271,7 +4271,7 @@ namespace ProcessLight.Tests
             Equal("Règle supprimée.", delete("messageferme.exe"));
             Equal("Règle supprimée, cœurs d'origine rendus à " + family.Name + ".", delete("messagejeu.exe")); Equal(t.All, Mask(launcher));
             Refuse(stubborn, true);
-            Equal("Règle supprimée, mais Windows refuse de rendre ses cœurs à Refus. Ferme-le puis rouvre-le.", delete("messagerefus.exe")); Equal(3UL, Mask(stubborn));
+            Equal("Règle supprimée, mais Windows refuse de rendre ses cœurs à Refus. Fermez-le, puis rouvrez-le.", delete("messagerefus.exe")); Equal(3UL, Mask(stubborn));
             ui.Window.Close();
             launcher.Kill();
 
@@ -4526,7 +4526,7 @@ namespace ProcessLight.Tests
             b.Ui.Select("cedepage.exe"); Equal(true, shown("YieldPane")); Equal(false, option.IsChecked.Value); Equal(true, shown("CoreGrid"));
 
             b.Preset("Sans SMT"); option.IsChecked = true;
-            Equal(false, shown("CoreGrid")); Equal(false, shown("Presets")); Equal("Selon le jeu ouvert", text("CoresCount")); True(text("YieldNote").Contains("Aucun de tes jeux n'a de cœur décoché"), text("YieldNote"));
+            Equal(false, shown("CoreGrid")); Equal(false, shown("Presets")); Equal("Selon le jeu ouvert", text("CoresCount")); True(text("YieldNote").Contains("Aucun de vos jeux n'a de cœur décoché"), text("YieldNote"));
             option.IsChecked = false; Equal(true, shown("CoreGrid")); Equal("8 threads sur 16", text("CoresCount")); // le choix d'avant est resté
             option.IsChecked = true; b.Click("Save");
             Equal("Ajouter une règle pour « Appli lourde » ? | cedepage.exe | Aucune règle | Seulement quand un jeu est ouvert : les cœurs que le jeu n'utilise pas, appli | Le réglage s'appliquera quand un jeu qui a une règle sera ouvert. À la fermeture du jeu, ce programme retrouvera ses cœurs. | Ajouter la règle", b.Message);
@@ -4546,7 +4546,7 @@ namespace ProcessLight.Tests
             app.Count = 1; app.Playing = new Playing { Games = "ARC Raiders", Free = 3 }; app.Masks = new List<ulong> { 3 }; app.Applied = ApplyResult.Applied;
             b.Ui.Update(b.Programs);
             Equal("0 et 1", Part<System.Windows.Documents.Run>(b.Ui, "ProofWanted").Text); Equal("Laissés libres par ARC Raiders", Part<System.Windows.Documents.Run>(b.Ui, "ProofPreset").Text);
-            Equal("Identique", text("ProofWord")); Equal(false, text("YieldNote").Contains("Aucun de tes jeux"));
+            Equal("Identique", text("ProofWord")); Equal(false, text("YieldNote").Contains("Aucun de vos jeux"));
 
             // Éteinte : une règle permanente, seulement après confirmation.
             option.IsChecked = false; Equal(true, Part<Button>(b.Ui, "Save").IsEnabled); b.Preset("Sans cœur 0"); b.Click("Save");
@@ -4799,6 +4799,8 @@ namespace ProcessLight.Tests
             public FakePower() { HasModes = HasBattery = true; }
             List<Guid> IPowerModes.Plans() { return Plans.Keys.ToList(); }
             public void Activate(Guid plan) { Set(delegate { Current = plan; }); }
+            public void Import(Guid plan) { if (!Plans.ContainsKey(plan)) Set(delegate { Plans.Add(plan, new[] { 0, 0 }); }); }
+            public void Delete(Guid plan) { Equal(true, Plans.ContainsKey(plan)); True(Current != plan, "un mode actif n'est pas retiré"); Set(delegate { Plans.Remove(plan); }); }
             public Guid ModeOf(bool battery) { return Modes[battery ? 1 : 0]; }
             public void SetMode(bool battery, Guid mode) { Set(delegate { Modes[battery ? 1 : 0] = mode; }); }
             private void Set(Action change)
@@ -4814,7 +4816,7 @@ namespace ProcessLight.Tests
             public int? InForce { get { return Known && !Silent ? Plans[Current][0] : (int?)null; } }
             public DateTime AnnouncedAt { get { return DateTime.Now; } }
             public Guid Active() { return Current; }
-            public string NameOf(Guid plan) { return !Plans.ContainsKey(plan) ? null : plan == Balanced ? "Utilisation normale" : "Performances élevées"; }
+            public string NameOf(Guid plan) { return !Plans.ContainsKey(plan) ? null : plan == Balanced ? "Utilisation normale" : plan == High ? "Performances élevées" : PowerModes.OwnName; }
             public void Read(Guid plan, out int ac, out int dc) { ac = Plans[plan][0]; dc = Plans[plan][1]; }
             public void Write(Guid plan, int ac, int dc)
             {
@@ -4921,8 +4923,8 @@ namespace ProcessLight.Tests
             var power = new FakePower();
             string file = Path.Combine(work, "alim", "alimentation.json");
             PowerModes m = Modes("alim", power);
-            Equal("Meilleure efficacité d'alimentation, Équilibre, Performances élevées, Performances élevées (mode de gestion)", string.Join(", ", m.Choices.Select(c => c.Name)));
-            Equal(4, m.Choices.Select(c => c.Name).Distinct().Count()); power.HasModes = false; Equal("Utilisation normale, Performances élevées", string.Join(", ", m.Choices.Select(c => c.Name))); power.HasModes = true; // Windows 10 : rien à distinguer
+            Equal("Meilleure efficacité d'alimentation, Équilibre, Performances élevées, Performances élevées (mode de gestion), ProcessLight PowerPlan", string.Join(", ", m.Choices.Select(c => c.Name)));
+            Equal(5, m.Choices.Select(c => c.Name).Distinct().Count()); power.HasModes = false; Equal("Utilisation normale, Performances élevées, ProcessLight PowerPlan", string.Join(", ", m.Choices.Select(c => c.Name))); power.HasModes = true; // Windows 10 : rien à distinguer
             Equal("Équilibre", m.Current.Name); Equal("Meilleure efficacité d'alimentation", m.OtherSource); Equal(false, m.CanRestore); Equal(0, power.Writes); Equal(false, File.Exists(file));
 
             // Sur secteur : la batterie garde son mode.
@@ -4949,8 +4951,48 @@ namespace ProcessLight.Tests
             // Windows 10 : pas de variantes, seulement les modes de gestion, sous leur nom Windows.
             var old = new FakePower { HasModes = false };
             m = Modes("alim-10", old);
-            Equal("Utilisation normale, Performances élevées", string.Join(", ", m.Choices.Select(c => c.Name))); Equal("Utilisation normale", m.Current.Name); Equal(null, m.OtherSource);
+            Equal("Utilisation normale, Performances élevées, ProcessLight PowerPlan", string.Join(", ", m.Choices.Select(c => c.Name))); Equal("Utilisation normale", m.Current.Name); Equal(null, m.OtherSource);
             m.Apply(ModeLine(m, "Performances élevées")); Equal("Utilisation normale", m.ToRestore); m.Restore(); Equal(FakePower.Balanced, old.Current);
+        }
+
+        /// <summary>Le profil livré avec ProcessLight n'entre dans Windows que si on le choisit, et en repart avec l'origine.</summary>
+        private static void Test_profil_ProcessLight_ajoute_au_choix_puis_retire()
+        {
+            var power = new FakePower();
+            PowerModes m = Modes("profil", power);
+            Equal(false, m.Installed); Equal(2, power.Plans.Count); // seulement proposé
+            m.Apply(ModeLine(m, PowerModes.OwnName));
+            Equal(PowerModes.Own, power.Current); Equal(PowerModes.OwnName, m.Current.Name); Equal(true, m.Installed); Equal(1, m.Choices.Count(c => c.IsOwn));
+
+            // Un autre mode, puis à nouveau le profil : ajouté une seule fois. Revenu à l'origine, il reste à le retirer.
+            m = Modes("profil", power);
+            m.Apply(ModeLine(m, "Équilibre")); Equal(true, m.Installed); Equal("Équilibre sur secteur, Meilleure efficacité d'alimentation sur batterie", m.ToRestore);
+            int writes = power.Writes; m.Apply(ModeLine(m, PowerModes.OwnName)); Equal(writes + 1, power.Writes);
+            m.Restore(); Equal(FakePower.Balanced, power.Current); Equal(2, power.Plans.Count); Equal(false, m.CanRestore);
+
+            // Choisi hors de ProcessLight, ou mode d'origine supprimé depuis : il n'est jamais pris pour l'origine.
+            power.Plans.Add(PowerModes.Own, new[] { 0, 0 }); power.Current = PowerModes.Own;
+            m.Apply(ModeLine(m, "Performances élevées (mode de gestion)")); m.Restore(); Equal(FakePower.Balanced, power.Current); Equal(false, m.Installed);
+            power.Current = FakePower.High; m.Apply(ModeLine(m, PowerModes.OwnName)); power.Plans.Remove(FakePower.High);
+            m.Restore(); Equal(FakePower.Balanced, power.Current); Equal(false, m.Installed);
+
+            // Ajouté à la main par l'utilisateur, sous un autre numéro : pas de doublon, et ProcessLight ne le retire pas.
+            Guid his = Guid.NewGuid(); power.Plans.Add(his, new[] { 0, 0 });
+            m.Apply(ModeLine(m, PowerModes.OwnName)); Equal(his, power.Current); Equal(false, m.Installed);
+            m.Restore(); Equal(FakePower.Balanced, power.Current); Equal(true, power.Plans.ContainsKey(his));
+
+            // Refusé par Windows : rien n'est ajouté.
+            power.Plans.Remove(his); power.Refuses = true;
+            Throws<System.ComponentModel.Win32Exception>(delegate { m.Apply(ModeLine(m, PowerModes.OwnName)); });
+            Equal(false, m.Installed); Equal(false, m.CanRestore);
+
+            // Le fichier rangé dans le programme est bien un profil d'alimentation, et porte ce nom.
+            using (Stream profile = typeof(PowerModes).Assembly.GetManifestResourceStream("ProcessLight.pow"))
+            using (var copy = new MemoryStream())
+            {
+                profile.CopyTo(copy);
+                Equal("regf", System.Text.Encoding.ASCII.GetString(copy.ToArray(), 0, 4)); True(System.Text.Encoding.Unicode.GetString(copy.ToArray()).Contains(PowerModes.OwnName), "nom du profil");
+            }
         }
 
         private static void Test_mode_d_alimentation_refuse_ou_illisible()
@@ -5017,6 +5059,11 @@ namespace ProcessLight.Tests
             PowerLine(ui, "Performances élevées").IsChecked = true; Equal(true, blocked()); Press(apply); Equal(true, blocked()); Equal("Performances élevées", ticked());
             power.SaverOn = false; ui.Update(none); Equal(false, blocked()); Press(restore); Equal(writes + 2, power.Writes);
 
+            // Le profil de ProcessLight : ajouté au clic, retiré avec l'origine, et la page le dit.
+            PowerLine(ui, PowerModes.OwnName).IsChecked = true; Press(apply);
+            Equal(PowerModes.Own, power.Current); Equal(PowerModes.OwnName, ticked()); True(text("PowerNote").StartsWith("Profil prévu pour le secteur"), text("PowerNote"));
+            Press(restore); Equal("Mode d'origine remis. Profil « ProcessLight PowerPlan » retiré de Windows.", text("PowerStatus")); Equal(false, power.Plans.ContainsKey(PowerModes.Own)); Equal(Visibility.Collapsed, restore.Visibility);
+
             // Sans batterie, il n'est jamais question de secteur.
             power.HasBattery = false; ui.Update(none);
             Equal("Choisi dans Windows : Équilibre", text("PowerNow")); Equal(Visibility.Collapsed, Part<TextBlock>(ui, "PowerNote").Visibility);
@@ -5037,6 +5084,11 @@ namespace ProcessLight.Tests
             b.Power.Refuses = false; b.Reopen(); b.Pass();
             Equal(true, b.Reset.Finished); Equal("Fait", b.Step("Mode d'alimentation").Word); Equal(FakePower.Balanced, b.Power.Current);
 
+            // Le profil de ProcessLight part avec le reste, même si un autre mode a été choisi depuis.
+            b.Modes.Apply(ModeLine(b.Modes, PowerModes.OwnName)); b.Modes.Apply(ModeLine(b.Modes, "Équilibre"));
+            True(b.Step("Mode d'alimentation").Text.Replace('\u00A0', ' ').EndsWith("Profil « ProcessLight PowerPlan » retiré de Windows."), b.Step("Mode d'alimentation").Text);
+            b.Reset.Start(new ProgramEntry[0]); b.Pass(); Equal(true, b.Reset.Finished); Equal(false, b.Modes.Installed);
+
             // Changé à nouveau : ce n'est plus terminé.
             b.Modes.Apply(ModeLine(b.Modes, "Performances élevées")); Equal(ResetState.Planned, b.Step("Mode d'alimentation").State); Equal(false, b.Reset.Finished);
             b.Keys.Dispose();
@@ -5051,7 +5103,7 @@ namespace ProcessLight.Tests
                 var m = new PowerModes(folder, power);
                 True(m.Choices.Count > 0 && m.Choices.All(c => !string.IsNullOrEmpty(c.Name) && !string.IsNullOrEmpty(c.Effect)), "des modes, tous nommés");
                 True(m.Choices.Any(c => c.Plan == power.Active()), "le mode actif est dans la liste");
-                Equal(null, m.ToRestore); Equal(false, Directory.Exists(folder));
+                Equal(m.Installed, m.ToRestore != null); Equal(false, Directory.Exists(folder)); // déjà ajouté sur ce PC par le vrai ProcessLight : il propose de le retirer
             }
         }
 

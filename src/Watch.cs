@@ -155,7 +155,7 @@ namespace ProcessLight
                 add("Windows refuse de dire où est Steam", Engine.Steam.RegistryError);
                 add("ProcessLight n'arrive pas à lire la liste des jeux installés", Engine.Folders.LastError);
                 add("ProcessLight n'arrive pas à préparer ou à relire le verrou des launchers", Engine.Locks.LastError);
-                add("ProcessLight n'arrive pas à retenir où sont tes launchers", Engine.Files.LastError);
+                add("ProcessLight n'arrive pas à retenir où sont vos launchers", Engine.Files.LastError);
                 foreach (var refused in Store.LaunchErrors) add("Le fichier de lancement de " + refused.Key + " n'a pas pu être écrit", refused.Value);
                 add("ProcessLight n'arrive pas à effacer ce qu'une règle supprimée a laissé", Store.SweepError);
                 add("Les cœurs d'origine des applis réglées n'ont pas pu être notés", Engine.OriginalsError);

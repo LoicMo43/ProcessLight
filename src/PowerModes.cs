@@ -23,6 +23,10 @@ namespace ProcessLight
         string NameOf(Guid plan);
         Guid Active();
         void Activate(Guid plan);
+        /// <summary>Ajoute à Windows le profil livré avec ProcessLight, sous ce numéro. Ne fait rien s'il y est déjà.</summary>
+        void Import(Guid plan);
+        /// <summary>Retire un mode de gestion de Windows. Il ne doit pas être actif.</summary>
+        void Delete(Guid plan);
         /// <summary>Un des trois modes de Windows 11, choisi pour la batterie ou pour le secteur.</summary>
         Guid ModeOf(bool battery);
         void SetMode(bool battery, Guid mode);
@@ -36,6 +40,8 @@ namespace ProcessLight
         public readonly Guid? Mode;
         public readonly string Name, Effect;
         public PowerChoice(Guid plan, Guid? mode, string name, string effect) { Plan = plan; Mode = mode; Name = name; Effect = effect; }
+        /// <summary>Le profil livré avec ProcessLight, ajouté par lui ou par l'utilisateur.</summary>
+        public bool IsOwn { get { return Mode == null && string.Equals(Name, PowerModes.OwnName, StringComparison.OrdinalIgnoreCase); } }
         public bool Is(PowerChoice other) { return other != null && Plan == other.Plan && Mode == other.Mode; }
     }
 
@@ -48,6 +54,11 @@ namespace ProcessLight
     {
         /// <summary>Le mode de gestion de base de Windows, le seul à avoir les trois modes de Windows 11.</summary>
         public static readonly Guid Balanced = new Guid("381b4222-f694-41f0-9685-ff5bb260df2e");
+        /// <summary>Le profil livré avec ProcessLight (src\ProcessLight.pow). Il n'est ajouté à Windows que si l'utilisateur le choisit, toujours sous ce numéro : c'est ainsi que ProcessLight sait qu'il vient de lui.</summary>
+        public static readonly Guid Own = new Guid("7f1c2b0e-5d3a-4c8e-9b64-0a9d5e3c7f21");
+        /// <summary>Nom écrit dans le profil.</summary>
+        public const string OwnName = "ProcessLight PowerPlan", Removed = "Profil «\u00A0" + OwnName + "\u00A0» retiré de Windows.";
+        private const string OwnEffect = "Orienté performances : sur secteur, le processeur reste à pleine vitesse, et l'écran et l'USB ne se mettent plus en veille. Consomme et chauffe davantage.";
         // Les trois seules valeurs prévues par Microsoft (PowerSetUserConfiguredACPowerMode).
         public static readonly Guid Efficiency = new Guid("961cc777-2547-4f9d-8174-7d86181b8a7a"), Normal = Guid.Empty, Performance = new Guid("ded574b5-45a0-4f42-8737-46345c09c238");
 
@@ -108,12 +119,14 @@ namespace ProcessLight
                 List<Guid> plans = power.Plans();
                 Guid active = power.Active();
                 if (!plans.Contains(active)) plans.Add(active); // Windows cache parfois un mode encore actif
-                foreach (Guid plan in plans.OrderBy(p => p == Balanced ? 0 : 1))
+                foreach (Guid plan in plans.OrderBy(p => p == Balanced ? 0 : p == Own ? 2 : 1))
                 {
                     if (plan == Balanced && power.HasModes) { found.AddRange(Variants); continue; }
                     string name = NameOfPlan(plan), effect;
-                    if (name != null) found.Add(new PowerChoice(plan, null, name, Effects.TryGetValue(plan, out effect) ? effect : "Mode ajouté à Windows par toi, un outil ou le fabricant du PC."));
+                    if (name != null) found.Add(new PowerChoice(plan, null, name, name == OwnName ? OwnEffect : Effects.TryGetValue(plan, out effect) ? effect : "Mode ajouté à Windows par vous, un outil ou le fabricant du PC."));
                 }
+                // Proposé même s'il n'est pas encore dans Windows, sauf si l'utilisateur l'y a déjà ajouté lui-même.
+                if (!found.Any(c => c.IsOwn)) found.Add(new PowerChoice(Own, null, OwnName, OwnEffect));
                 return found;
             }
         }
@@ -142,15 +155,18 @@ namespace ProcessLight
         {
             if (FileRefusal != null) Load(); // réessaie, et laisse l'erreur à l'appelant : le mode d'origine n'est pas écrasé
             State before = Read();
-            if (original == null) { Persist(before); original = before; } // noté avant d'écrire : même coupé au milieu, on sait revenir en arrière
+            if (original == null) { before = BeforeOwn(before); Persist(before); original = before; } // noté avant d'écrire : même coupé au milieu, on sait revenir en arrière
             bool battery = power.OnBattery;
             if (choice.Mode.HasValue && power.ModeOf(battery) != choice.Mode.Value) power.SetMode(battery, choice.Mode.Value);
+            if (choice.Plan == Own) power.Import(Own);
             if (power.Active() != choice.Plan) power.Activate(choice.Plan);
             if (power.Active() != choice.Plan || (choice.Mode.HasValue && power.ModeOf(battery) != choice.Mode.Value)) throw new IOException("Windows a gardé un autre mode.");
             if (Read().Same(original)) Forget(); // revenu de lui-même au mode d'origine
         }
 
-        /// <summary>Un autre mode que celui d'origine est en place, depuis un changement fait ici.</summary>
+        /// <summary>Le profil ajouté par ProcessLight est dans Windows, choisi ou non.</summary>
+        public bool Installed { get { return power.NameOf(Own) != null; } }
+        /// <summary>Un autre mode que celui d'origine est en place, depuis un changement fait ici, ou le profil ajouté est encore dans Windows.</summary>
         public bool CanRestore { get { return Target != null; } }
         /// <summary>Ce que Restore va remettre, ou null s'il n'y a rien à remettre.</summary>
         public string ToRestore { get { State target = Target; return target == null ? null : Describe(target); } }
@@ -168,6 +184,7 @@ namespace ProcessLight
                 Guid plan = new Guid(target.Plan);
                 if (power.Active() != plan) power.Activate(plan);
                 if (!Read().Same(target)) throw new IOException("Windows a gardé un autre mode.");
+                if (Installed) power.Delete(Own);
             }
             Forget();
         }
@@ -177,13 +194,17 @@ namespace ProcessLight
         {
             get
             {
-                if (original == null) return null;
-                State now = Read();
-                bool exists = power.NameOf(new Guid(original.Plan)) != null; // sinon, mode supprimé depuis
-                var target = new State { Plan = exists ? original.Plan : now.Plan, Mains = power.HasModes ? original.Mains ?? now.Mains : null, Battery = power.HasModes ? original.Battery ?? now.Battery : null };
-                return target.Same(now) ? null : target;
+                bool installed = Installed;
+                if (original == null && !installed) return null;
+                State now = Read(), first = original ?? now;
+                bool exists = power.NameOf(new Guid(first.Plan)) != null; // sinon, mode supprimé depuis
+                var target = new State { Plan = BeforeOwn(exists ? first : now).Plan, Mains = power.HasModes ? first.Mains ?? now.Mains : null, Battery = power.HasModes ? first.Battery ?? now.Battery : null };
+                return target.Same(now) && !installed ? null : target;
             }
         }
+
+        /// <summary>Le profil de ProcessLight n'est jamais un mode d'origine : à sa place, celui de base de Windows.</summary>
+        private static State BeforeOwn(State state) { return SameId(state.Plan, Own.ToString()) ? new State { Plan = Balanced.ToString(), Mains = state.Mains, Battery = state.Battery } : state; }
 
         private State Read()
         {

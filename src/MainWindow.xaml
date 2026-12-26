@@ -461,7 +461,7 @@
                 </UniformGrid>
                 <TextBlock x:Name="TransferNote" Style="{StaticResource Note}" Margin="0,10,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
               </StackPanel>
-              <CheckBox x:Name="ShowAll" Style="{StaticResource Switch}" FontSize="13" Content="Montrer ce qui tourne en fond"/>
+              <CheckBox x:Name="ShowAll" Style="{StaticResource Switch}" FontSize="13" Content="Programmes en arrière-plan"/>
             </StackPanel>
           </Border>
         </Grid>
@@ -470,9 +470,9 @@
       <!-- Rien de sélectionné -->
       <StackPanel x:Name="EmptyPane" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="380">
         <TextBlock x:Name="EmptyNote" FontSize="13" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,24" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
-        <TextBlock Text="Choisis un programme" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+        <TextBlock Text="Choisissez un programme" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
         <TextBlock Style="{StaticResource Note}" TextAlignment="Center" Margin="0,8,0,0"
-                   Text="Lance un jeu : il apparaît en haut de la liste. Sélectionne-le pour choisir ses cœurs."/>
+                   Text="Lancez un jeu : il apparaît en haut de la liste. Sélectionnez-le pour choisir ses cœurs."/>
       </StackPanel>
 
       <!-- Import : ce que contient le fichier, avant d'enregistrer quoi que ce soit -->
@@ -619,13 +619,13 @@
                   <TextBlock Text="Lancement du jeu" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
                 </DockPanel>
 
-                <TextBlock x:Name="LaunchWait" Style="{StaticResource Note}" Margin="0,14,0,0" Text="Enregistre les cœurs : ProcessLight s'occupe du lancement."/>
+                <TextBlock x:Name="LaunchWait" Style="{StaticResource Note}" Margin="0,14,0,0" Text="Enregistrez les cœurs : ProcessLight s'occupe du lancement."/>
 
                 <StackPanel x:Name="SteamPane" Margin="0,14,0,0">
                   <TextBlock x:Name="SteamState" Style="{StaticResource Note}"/>
                   <Button x:Name="RestartSteam" Content="Redémarrer Steam maintenant" HorizontalAlignment="Left" Margin="0,12,0,0"/>
                   <StackPanel x:Name="ManualPane" Margin="0,12,0,0">
-                  <TextBlock Style="{StaticResource Note}" Text="À faire une seule fois : colle cette ligne dans Steam, clic droit sur le jeu, Propriétés, Options de lancement. Si tu as déjà des options, laisse-les après la ligne."/>
+                  <TextBlock Style="{StaticResource Note}" Text="À faire une seule fois : collez cette ligne dans Steam, clic droit sur le jeu, Propriétés, Options de lancement. Si vous avez déjà des options, laissez-les après la ligne."/>
                   <Border Background="{DynamicResource Field}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="7" Margin="0,12,0,12">
                     <TextBox x:Name="SteamLine" IsReadOnly="True" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Text}" SelectionBrush="{DynamicResource Accent}" FontFamily="Cascadia Mono, Consolas" FontSize="12.5" Padding="10,9" TextWrapping="Wrap" AutomationProperties.Name="Ligne à coller dans Steam"/>
                   </Border>
@@ -722,9 +722,9 @@
             <StackPanel Grid.Column="2">
               <Border Style="{StaticResource CardBox}">
                 <StackPanel>
-                  <TextBlock Text="À quoi ça sert" Style="{StaticResource CardTitle}"/>
+                  <TextBlock Text="Fonctionnement" Style="{StaticResource CardTitle}"/>
                   <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="Un thread court tourne très peu de temps. Ce réglage dit à Windows où le placer, pour tous les programmes, jeux compris."/>
-                  <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="Microsoft le prévoit pour les processeurs à plusieurs sortes de cœurs. Sur les autres, compare tes FPS avec et sans."/>
+                  <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="Microsoft le prévoit pour les processeurs à plusieurs sortes de cœurs. Sur les autres, comparez vos FPS avec et sans."/>
                 </StackPanel>
               </Border>
               <Border Style="{StaticResource CardBox}">
@@ -733,7 +733,7 @@
                     <TextBlock Text="Comparer en jeu" Style="{StaticResource CardTitle}" Foreground="{DynamicResource Text}"/>
                   </CheckBox>
                   <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0"><Run Text="Alt+V" Foreground="{DynamicResource Text}"/><Run Text=" passe de 1 à 2, puis 3, puis revient à 1. "/><Run Text="Alt+X" Foreground="{DynamicResource Text}"/><Run Text=" parcourt les six."/></TextBlock>
-                  <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="Autant de bips que le numéro choisi, ou un seul, long et grave, si Windows refuse. Tant que c'est actif, ces raccourcis ne marchent plus dans les autres programmes."/>
+                  <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="Autant de bips que le numéro choisi, ou un seul, long et grave, si Windows refuse. Tant que cette option est active, ces raccourcis ne sont plus disponibles dans les autres programmes."/>
                   <TextBlock x:Name="ShortKeysProblem" Style="{StaticResource Note}" Foreground="{DynamicResource Bad}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
               </Border>
@@ -932,7 +932,7 @@
               <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" LineHeight="21" Margin="0,10,0,0"/>
             </StackPanel>
           </Border>
-          <TextBlock Style="{StaticResource Note}" Margin="2,0,0,0" Text="ProcessLight télécharge la nouvelle version depuis GitHub, contrôle le fichier, puis se ferme et se rouvre. Tes règles restent en place, et un jeu déjà lancé garde ses cœurs."/>
+          <TextBlock Style="{StaticResource Note}" Margin="2,0,0,0" Text="ProcessLight télécharge la nouvelle version depuis GitHub, contrôle le fichier, puis se ferme et se rouvre. Vos règles restent en place, et un jeu déjà lancé garde ses cœurs."/>
         </StackPanel>
       </ScrollViewer>
       <Border Grid.Row="1" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,14">
@@ -952,7 +952,7 @@
           <StackPanel>
             <StackPanel Orientation="Horizontal">
               <Ellipse Width="9" Height="9" Fill="{DynamicResource Bad}" Margin="0,2,10,0" VerticalAlignment="Center"/>
-              <TextBlock Text="Ce qui ne marche pas" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="Problèmes détectés" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <ItemsControl x:Name="ProblemList" Focusable="False">
               <ItemsControl.ItemTemplate>
@@ -962,7 +962,7 @@
             <StackPanel x:Name="JournalPane">
               <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
                 <Button x:Name="OpenJournal" Content="Ouvrir le journal"/>
-                <Button x:Name="JournalSeen" Content="J'ai vu" Margin="8,0,0,0"/>
+                <Button x:Name="JournalSeen" Content="Marquer comme lu" Margin="8,0,0,0"/>
               </StackPanel>
               <TextBlock x:Name="JournalNote" Style="{StaticResource Note}" Foreground="{DynamicResource Bad}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
             </StackPanel>
@@ -973,7 +973,7 @@
             <CheckBox x:Name="AutoStart" Style="{StaticResource Switch}" AutomationProperties.Name="Démarrer avec Windows, sans fenêtre">
               <TextBlock Text="Démarrer avec Windows, sans fenêtre" Style="{StaticResource CardTitle}" Foreground="{DynamicResource Text}"/>
             </CheckBox>
-            <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="ProcessLight se place près de l'horloge. Il doit y tourner pour régler les applis à leur ouverture, les launchers autres que Steam, et pour les raccourcis Alt+V et Alt+X."/>
+            <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="ProcessLight se place dans la zone de notification. Il doit y rester ouvert pour régler les applis à leur ouverture, les launchers autres que Steam, et pour les raccourcis Alt+V et Alt+X."/>
             <TextBlock x:Name="AutoStartProblem" Style="{StaticResource Note}" Foreground="{DynamicResource Bad}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
           </StackPanel>
         </Border>
@@ -1028,7 +1028,7 @@
             <DockPanel>
               <Button x:Name="ResetExport" DockPanel.Dock="Right" Content="Exporter mes règles…" VerticalAlignment="Center" Margin="16,0,0,0"/>
               <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="Garder une copie de tes règles" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="Garder une copie de vos règles" Style="{StaticResource CardTitle}"/>
                 <TextBlock x:Name="ResetExportNote" Style="{StaticResource Note}" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
               </StackPanel>
             </DockPanel>
@@ -1038,7 +1038,7 @@
               <Button x:Name="ResetSteam" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Redémarrer Steam maintenant" VerticalAlignment="Center" Margin="16,0,0,0"/>
               <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="Steam est encore ouvert" Style="{StaticResource CardTitle}"/>
-                <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Redémarre-le pour finir tout de suite, ou ferme-le quand tu veux."/>
+                <TextBlock Style="{StaticResource Note}" Margin="0,2,0,0" Text="Redémarrez-le pour terminer immédiatement, ou fermez-le quand vous le souhaitez."/>
               </StackPanel>
             </DockPanel>
           </Border>
@@ -1046,7 +1046,7 @@
             <DockPanel>
               <Button x:Name="ResetQuit" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Quitter ProcessLight" VerticalAlignment="Center" Margin="16,0,0,0"/>
               <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="Tu peux supprimer ProcessLight" Style="{StaticResource CardTitle}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock Text="Vous pouvez supprimer ProcessLight" Style="{StaticResource CardTitle}" AutomationProperties.LiveSetting="Polite"/>
                 <TextBlock x:Name="ResetDoneText" Style="{StaticResource Note}" Margin="0,2,0,0"/>
               </StackPanel>
             </DockPanel>

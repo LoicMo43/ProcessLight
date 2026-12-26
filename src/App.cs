@@ -205,7 +205,7 @@ namespace ProcessLight
 
             if (usual && FormerName.IsRunning)
             {
-                if (!background) Tell("L'ancienne version, Winlight, est encore ouverte.\n\nQuitte-la depuis son icône près de l'horloge, puis rouvre ProcessLight. Tes règles seront reprises.", false);
+                if (!background) Tell("L'ancienne version, Winlight, est encore ouverte.\n\nQuittez-la depuis son icône dans la zone de notification, puis rouvrez ProcessLight. Vos règles seront reprises.", false);
                 return 0;
             }
 
@@ -225,7 +225,7 @@ namespace ProcessLight
             }
             catch (UnauthorizedAccessException)
             {
-                if (!background) Tell("ProcessLight est déjà ouvert avec d'autres droits, par exemple en administrateur.\n\nQuitte-le depuis son icône près de l'horloge, puis rouvre-le.", false);
+                if (!background) Tell("ProcessLight est déjà ouvert avec d'autres droits, par exemple en administrateur.\n\nQuittez-le depuis son icône dans la zone de notification, puis rouvrez-le.", false);
                 return 1;
             }
             using (mutex)
@@ -245,7 +245,7 @@ namespace ProcessLight
                     catch (Exception e)
                     {
                         if (!Disk.Refused(e)) throw;
-                        if (!Tell("ProcessLight ne peut pas démarrer sans tes règles, et Windows refuse de les ouvrir.\n\n" + e.Message, true)) return 1;
+                        if (!Tell("ProcessLight ne peut pas démarrer sans vos règles, et Windows refuse de les ouvrir.\n\n" + e.Message, true)) return 1;
                     }
                 }
                 store.Desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -364,7 +364,7 @@ namespace ProcessLight
                         // Demandé avant une fermeture de ProcessLight, ou terminé fenêtre fermée : l'état se voit dès qu'on ouvre la fenêtre.
                         if ((first && reset.Asked) || (finished && (window == null || !window.IsVisible))) { create(); main.OpenReset(); }
                         first = false;
-                        if (finished && !main.ShowsReset) tray.Say("Tout est remis comme avant", "Tu peux supprimer ProcessLight. Clique ici pour voir comment.", delegate { open(); main.OpenReset(); });
+                        if (finished && !main.ShowsReset) tray.Say("Tout est remis comme avant", "Vous pouvez supprimer ProcessLight. Cliquez ici pour voir comment.", delegate { open(); main.OpenReset(); });
                         if (seen()) main.Update(latest);
                         else if (++unseen % PassesAnHour == PassesBeforeRest) Rest();
                     }

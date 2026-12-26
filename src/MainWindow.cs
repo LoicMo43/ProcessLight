@@ -507,7 +507,7 @@ namespace ProcessLight
             askCancel.Click += delegate { CloseAsk(); };
             askConfirm.Click += delegate { Guard(ConfirmAsk); };
             delete.Click += delegate { Guard(AskDelete); };
-            copyLine.Click += delegate { Guard(delegate { Clipboard.SetText(steamLine.Text); Say("Ligne copiée. Colle-la dans les options de lancement du jeu."); }); };
+            copyLine.Click += delegate { Guard(delegate { Clipboard.SetText(steamLine.Text); Say("Ligne copiée. Collez-la dans les options de lancement du jeu."); }); };
             openSteam.Click += delegate { Guard(delegate { Process.Start("steam://gameproperties/" + current.AppId); }); };
             restartSteam.Click += delegate { RestartSteam(Say, RefreshDetail); };
             useLauncher.Click += delegate { Guard(delegate { SaveRule(Wanted()); }); }; // la même règle, remise en tête pour son launcher
@@ -530,7 +530,7 @@ namespace ProcessLight
             hotkeys.Used += delegate { shortPicked = null; SayShort(null, false); };
 
             powerApply.Click += delegate { Guard(delegate { powerModes.Apply(powerPicked); powerPicked = null; SayPower(null, false); }, SayPower); };
-            powerRestore.Click += delegate { Guard(delegate { powerModes.Restore(); powerPicked = null; SayPower("Mode d'origine remis.", false); }, SayPower); };
+            powerRestore.Click += delegate { Guard(delegate { bool installed = powerModes.Installed; powerModes.Restore(); powerPicked = null; SayPower("Mode d'origine remis." + (installed ? " " + PowerModes.Removed : ""), false); }, SayPower); };
 
             checkUpdate.Click += delegate { CheckUpdate(); };
             updater.Changed += ShowUpdate;
@@ -583,7 +583,7 @@ namespace ProcessLight
             // Le programme en échec n'est peut-être pas dans la liste affichée : un point le signale sur l'onglet, un autre depuis les autres pages.
             int failing = ruled.Count(r => r.Failing);
             coresAlert.Visibility = rulesAlert.Visibility = Show(failing > 0);
-            navCores.ToolTip = failing == 0 ? null : Count(failing, "règle ne marche pas", "règles ne marchent pas");
+            navCores.ToolTip = failing == 0 ? null : Count(failing, "règle en échec", "règles en échec");
             AutomationProperties.SetHelpText(navCores, navCores.ToolTip as string ?? "");
 
             if (rulesTab) wanted.AddRange(ruled);
@@ -608,7 +608,7 @@ namespace ProcessLight
             listEmpty.Visibility = Show(rows.Count == 0);
             if (rows.Count == 0 && !(rulesTab && store.RecoveredFrom != null))
                 listEmpty.Text = filter.Length > 0 ? "Aucun programme ne correspond à « " + filter + " »."
-                               : rulesTab ? "Aucune règle pour l'instant. Choisis un programme dans « Ouverts » et enregistre ses cœurs, ou importe un fichier de règles."
+                               : rulesTab ? "Aucune règle pour l'instant. Choisissez un programme dans « Ouverts » et enregistrez ses cœurs, ou importez un fichier de règles."
                                : "Lecture des programmes ouverts…";
             LoadIcons();
         }
@@ -712,7 +712,7 @@ namespace ProcessLight
 
         private void SetMask(ulong mask)
         {
-            if (mask == 0) { Say("Garde au moins un thread, sinon le programme ne peut pas tourner.", true); RefreshDetail(); return; }
+            if (mask == 0) { Say("Conservez au moins un thread, sinon le programme ne peut pas s'exécuter.", true); RefreshDetail(); return; }
             pendingMask = mask;
             statusOverride = null;
             RefreshDetail();
@@ -750,7 +750,7 @@ namespace ProcessLight
             modeBox.Visibility = Show(!blocked);
             modeNormal.IsEnabled = !current.Locked && !current.Game;
             modeBox.ToolTip = current.Locked ? "ProcessLight connaît ce jeu et ne le modifiera jamais directement."
-                : current.Game ? "C'est un jeu : il est rangé avec tes jeux, ou un launcher l'a ouvert. ProcessLight ne le modifie jamais directement." : null;
+                : current.Game ? "C'est un jeu : il est rangé avec vos jeux, ou un launcher l'a ouvert. ProcessLight ne le modifie jamais directement." : null;
             blockedCard.Visibility = Show(blocked);
             proofCard.Visibility = Show(!blocked && rule != null);
             coresCard.Visibility = Show(!blocked);
@@ -758,7 +758,7 @@ namespace ProcessLight
             launchCard.Visibility = Show(!blocked && pendingProtected);
             if (blocked)
             {
-                blockedText.Text = "Ce programme en démarre d'autres, qui récupéreraient tous ses cœurs. Règle plutôt le jeu ou l'appli directement : lance-le, puis choisis-le dans la liste.";
+                blockedText.Text = "Ce programme en démarre d'autres, qui récupéreraient tous ses cœurs. Réglez plutôt le jeu ou l'appli directement : lancez-le, puis choisissez-le dans la liste.";
                 return;
             }
 
@@ -772,16 +772,16 @@ namespace ProcessLight
             presetPane.Visibility = coreGrid.Visibility = Show(!yields);
             yieldPane.Visibility = Show(!pendingProtected);
             SetChecked(onlyInGame, pendingYield);
-            yieldNote.Text = !yields ? "Pour un programme lourd : il garde tous ses cœurs, sauf pendant tes parties. ProcessLight le met alors sur les cœurs que le jeu n'utilise pas."
-                : "Il sera plus lent pendant la partie, et les programmes qu'il ouvre pendant ce temps aussi. Tout redevient comme avant quand tu fermes le jeu ou ProcessLight."
-                + (store.All().Any(r => r.Protected && !store.Outdated(r) && topology.Clamp(r.MaskValue) != topology.All) ? "" : "\nAucun de tes jeux n'a de cœur décoché pour l'instant : règle d'abord ton jeu, par exemple avec « Sans cœur 0 », sinon rien ne se passera.");
+            yieldNote.Text = !yields ? "Pour un programme lourd : il garde tous ses cœurs, sauf pendant vos parties. ProcessLight le met alors sur les cœurs que le jeu n'utilise pas."
+                : "Il sera plus lent pendant la partie, et les programmes qu'il ouvre pendant ce temps aussi. Ses cœurs lui sont rendus à la fermeture du jeu ou de ProcessLight."
+                + (store.All().Any(r => r.Protected && !store.Outdated(r) && topology.Clamp(r.MaskValue) != topology.All) ? "" : "\nAucun de vos jeux n'a de cœur décoché pour l'instant : réglez d'abord votre jeu, par exemple avec « Sans cœur 0 », sinon l'option n'aura aucun effet.");
             coresCount.Text = yields ? "Selon le jeu ouvert" : Topology.CountBits(pendingMask) + " threads sur " + Topology.CountBits(topology.All);
-            modeNote.Text = yields ? "Quand un jeu qui a une règle est ouvert, ProcessLight met ce programme sur les cœurs décochés dans la règle du jeu. Il doit tourner près de l'horloge. Si c'est un jeu avec anticheat, choisis « Jeu protégé »."
+            modeNote.Text = yields ? "Quand un jeu qui a une règle est ouvert, ProcessLight met ce programme sur les cœurs décochés dans la règle du jeu. ProcessLight doit rester ouvert dans la zone de notification. Pour un jeu doté d'un anticheat, choisissez « Jeu protégé »."
                 : pendingProtected
                 ? "Le réglage s'applique au prochain lancement. ProcessLight ne touche pas au jeu : il note les cœurs donnés au lancement, sans relire le jeu ensuite."
-                : "Le réglage s'applique tout de suite, puis à chaque ouverture tant que ProcessLight tourne. Si c'est un jeu avec anticheat, choisis « Jeu protégé ».";
+                : "Le réglage s'applique tout de suite, puis à chaque ouverture tant que ProcessLight est ouvert. Pour un jeu doté d'un anticheat, choisissez « Jeu protégé ».";
             if (pendingProtected && rule == null && current.ByPlace)
-                modeNote.Text = "Il est rangé avec tes jeux" + (current.Place.Family == null ? "" : " " + Catalog.Family(current.Place.Family).Name) + " : ProcessLight le traite comme un jeu protégé" + (current.Game ? ", et ne l'ouvre jamais.\n" : ". Si tu veux régler ce logiciel, choisis « Appli ».\n") + modeNote.Text;
+                modeNote.Text = "Il est rangé avec vos jeux" + (current.Place.Family == null ? "" : " " + Catalog.Family(current.Place.Family).Name) + " : ProcessLight le traite comme un jeu protégé" + (current.Game ? ", et ne l'ouvre jamais.\n" : ". Pour régler ce logiciel, choisissez « Appli ».\n") + modeNote.Text;
 
             if (pendingProtected)
             {
@@ -793,7 +793,7 @@ namespace ProcessLight
                 SetChecked(coreLock, pendingLock);
                 steamLine.Text = saved ? store.SteamLine(selected) : "";
                 openSteam.Visibility = Show(current.AppId > 0 && engine.Steam.IsReal && engine.Steam.Folder != null);
-                if (steam) lockNote.Text = "Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse jusqu'à sa fermeture, ainsi qu'à ce qu'il ouvre. Pas essayé avec FACEIT, EasyAntiCheat ni BattlEye.";
+                if (steam) lockNote.Text = "Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse jusqu'à sa fermeture, ainsi qu'à ce qu'il ouvre.";
                 if (saved && steam) ShowSteamState(rule);
                 if (!steam) ShowLauncherState(rule);
             }
@@ -803,7 +803,7 @@ namespace ProcessLight
             save.IsEnabled = dirty;
             delete.Visibility = Show(rule != null);
             if (statusOverride != null) return;
-            status.Text = rule == null ? "Aucune règle enregistrée" : store.Outdated(rule) ? "Enregistre à nouveau pour réactiver la règle" : dirty ? "Modifications non enregistrées" : "Règle enregistrée";
+            status.Text = rule == null ? "Aucune règle enregistrée" : store.Outdated(rule) ? "Enregistrez à nouveau pour réactiver la règle" : dirty ? "Modifications non enregistrées" : "Règle enregistrée";
             Tint(status, "Muted");
         }
 
@@ -879,28 +879,28 @@ namespace ProcessLight
             openLauncher.IsEnabled = !open && DateTime.UtcNow >= openAgain;
             if (locks) openLauncher.Content = Proof.OpenLocked(rule);
             makeShortcut.Visibility = Show(!locks && state != null && state.State == LauncherState.Denied);
-            lockNote.Text = "Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse. Il se pose sur " + name + ", et vaut donc pour tous les jeux lancés depuis " + name + " et pour tout ce qu'il ouvre, navigateur compris, jusqu'à la fermeture de chacun. Vu sur le vrai launcher BSG, sans lancer de jeu ; les autres, seulement avec de faux programmes. Jamais essayé avec FACEIT, EasyAntiCheat ni BattlEye.";
+            lockNote.Text = "Un jeu peut reprendre lui-même les cœurs décochés. Avec le verrou, Windows le lui refuse. Il se pose sur " + name + ", et vaut donc pour tous les jeux lancés depuis " + name + " et pour tout ce qu'il ouvre, navigateur compris, jusqu'à la fermeture de chacun.";
 
             // Ici, seulement la marche à suivre : le résultat est dans « Constaté ».
             if (refused) launcherText.Text = family.Id == "riot"
-                ? "ProcessLight ne touche pas au client Riot : son anticheat, Vanguard, surveille de trop près ce qui se passe autour."
+                ? "Le client Riot n'est pas pris en charge : ProcessLight ne modifie pas ses réglages."
                 : "Les jeux " + family.Name + " ne sont pas démarrés par leur launcher : ils ne peuvent pas hériter de ses cœurs.";
-            else if (name == null) launcherText.Text = "D'où lances-tu ce jeu ?";
-            else if (dirty && CanLock && pendingLock) launcherText.Text = "Enregistre, puis ouvre " + name + " d'ici : ProcessLight posera le verrou à ce moment-là.";
-            else if (held && taken) launcherText.Text = name + " est verrouillé " + (state.OtherGame == null ? "sur d'autres cœurs" : "pour " + state.OtherGame) + ". Ferme-le complètement, puis " + (locks ? "ouvre-le avec ce bouton" : "rouvre-le comme d'habitude") + ".";
-            else if (never) launcherText.Text = name + " réclame les droits administrateur, que ProcessLight ne demande jamais : le verrou ne peut pas marcher ici. Éteins « Verrouiller ces cœurs », puis enregistre.";
+            else if (name == null) launcherText.Text = "D'où lancez-vous ce jeu ?";
+            else if (dirty && CanLock && pendingLock) launcherText.Text = "Enregistrez, puis ouvrez " + name + " depuis cette page : ProcessLight posera le verrou à ce moment-là.";
+            else if (held && taken) launcherText.Text = name + " est verrouillé " + (state.OtherGame == null ? "sur d'autres cœurs" : "pour " + state.OtherGame) + ". Fermez-le complètement, puis " + (locks ? "ouvrez-le avec ce bouton" : "rouvrez-le comme d'habitude") + ".";
+            else if (never) launcherText.Text = name + " réclame les droits administrateur, que ProcessLight ne demande jamais : le verrou ne peut pas fonctionner ici. Désactivez « Verrouiller ces cœurs », puis enregistrez.";
             else if (locks && !held) launcherText.Text = open
-                ? "Le verrou se pose à l'ouverture de " + name + ". Ferme-le complètement, même près de l'horloge, puis ouvre-le avec ce bouton."
-                : "Ouvre " + name + " avec ce bouton, ou avec un clic droit sur l'icône de ProcessLight près de l'horloge. Ouvert autrement, il n'aurait pas le verrou.";
-            else if (dirty) launcherText.Text = "Enregistre : ProcessLight réglera " + name + " à ta place, et le jeu héritera de ses cœurs.";
-            else if (state == null || state.State == LauncherState.Closed) launcherText.Text = "ProcessLight réglera " + name + " tout seul, dès qu'il s'ouvrira. Attends trois secondes avant de lancer le jeu.";
-            else if (state.State == LauncherState.UsedByOtherGame) launcherText.Text = "Un launcher ne garde qu'un réglage à la fois. Change-le avant de lancer ce jeu :";
-            else if (state.State == LauncherState.IsGame) launcherText.Text = "ProcessLight ne règle pas " + name + ", qu'il traite comme un jeu. Choisis plutôt Steam ou le launcher habituel de ce jeu.";
-            else if (state.State == LauncherState.Denied) launcherText.Text = "Ferme complètement " + name + ", puis ouvre-le avec un raccourci ProcessLight.";
-            else launcherText.Text = "Lance le jeu depuis " + name + ", comme d'habitude.";
+                ? "Le verrou se pose à l'ouverture de " + name + ". Fermez-le complètement, y compris dans la zone de notification, puis ouvrez-le avec ce bouton."
+                : "Ouvrez " + name + " avec ce bouton, ou avec un clic droit sur l'icône de ProcessLight dans la zone de notification. Ouvert autrement, il n'aurait pas le verrou.";
+            else if (dirty) launcherText.Text = "Enregistrez : ProcessLight réglera " + name + " à votre place, et le jeu héritera de ses cœurs.";
+            else if (state == null || state.State == LauncherState.Closed) launcherText.Text = "ProcessLight réglera " + name + " automatiquement, dès son ouverture. Attendez trois secondes avant de lancer le jeu.";
+            else if (state.State == LauncherState.UsedByOtherGame) launcherText.Text = "Un launcher ne garde qu'un réglage à la fois. Changez-le avant de lancer ce jeu :";
+            else if (state.State == LauncherState.IsGame) launcherText.Text = "ProcessLight ne règle pas " + name + ", qu'il traite comme un jeu. Choisissez plutôt Steam ou le launcher habituel de ce jeu.";
+            else if (state.State == LauncherState.Denied) launcherText.Text = "Fermez complètement " + name + ", puis ouvrez-le avec un raccourci ProcessLight.";
+            else launcherText.Text = "Lancez le jeu depuis " + name + ", comme d'habitude.";
 
             launcherNote.Visibility = Show(name != null && !refused);
-            launcherNote.Text = "ProcessLight doit tourner près de l'horloge quand tu ouvres le launcher et que tu lances le jeu. Ensuite, " + name + " peut se fermer : le jeu garde ses cœurs. Les autres jeux lancés depuis " + name + " auront aussi ces cœurs.";
+            launcherNote.Text = "ProcessLight doit être ouvert dans la zone de notification à l'ouverture du launcher et au lancement du jeu. Ensuite, " + name + " peut se fermer : le jeu garde ses cœurs. Les autres jeux lancés depuis " + name + " auront aussi ces cœurs.";
         }
 
         private void ShowSteamState(Rule rule)
@@ -909,20 +909,20 @@ namespace ProcessLight
             manualPane.Visibility = Show(state == SteamLinkState.Manual || state == SteamLinkState.Failed);
             restartSteam.Visibility = Show(state == SteamLinkState.Waiting || (state == SteamLinkState.Failed && link.HasWork));
             restartSteam.IsEnabled = !restarting;
-            if (state == SteamLinkState.Ready) steamState.Text = "Lance le jeu depuis Steam, comme d'habitude.";
-            else if (state == SteamLinkState.Waiting) steamState.Text = "Steam doit être fermé pour que ProcessLight le règle. Il le fera tout seul dès que tu fermeras Steam, ou tout de suite si tu le redémarres. C'est à faire une seule fois.";
-            else if (state == SteamLinkState.Failed) steamState.Text = "ProcessLight n'arrive pas à régler Steam : " + link.LastError + "\nIl réessaie régulièrement. Tu peux aussi le faire à la main.";
-            else steamState.Text = "ProcessLight ne peut pas régler ce jeu tout seul : Steam ne le connaît pas ici, ou il a déjà un lancement sur mesure.";
+            if (state == SteamLinkState.Ready) steamState.Text = "Lancez le jeu depuis Steam, comme d'habitude.";
+            else if (state == SteamLinkState.Waiting) steamState.Text = "Steam doit être fermé pour que ProcessLight le règle. Il le fera automatiquement à la prochaine fermeture de Steam, ou immédiatement si vous le redémarrez. Cette opération n'est nécessaire qu'une seule fois.";
+            else if (state == SteamLinkState.Failed) steamState.Text = "ProcessLight n'arrive pas à régler Steam : " + link.LastError + "\nIl réessaie régulièrement. Vous pouvez aussi le faire manuellement.";
+            else steamState.Text = "ProcessLight ne peut pas régler ce jeu automatiquement : Steam ne le connaît pas sur ce PC, ou il a déjà un lancement personnalisé.";
         }
 
         private async void RestartSteam(Action<string, bool> say, Action refresh)
         {
             restarting = true;
             refresh();
-            say("Steam se ferme, puis se rouvrira tout seul…", false);
+            say("Steam se ferme, puis se rouvrira automatiquement…", false);
             string problem = await TryLater("le redémarrage de Steam", () => engine.Steam.RestartAround(() => link.Sync()));
             restarting = false;
-            if (problem == null && link.HasWork) problem = link.LastError ?? "Steam s'est rouvert trop vite. Réessaie.";
+            if (problem == null && link.HasWork) problem = link.LastError ?? "Steam s'est rouvert trop vite. Réessayez.";
             if (problem == null) say("Steam est réglé et se rouvre.", false); else say("Impossible : " + problem, true);
             refresh();
         }
@@ -973,7 +973,7 @@ namespace ProcessLight
             Ask(rule, old == null ? "Ajouter une règle pour " : "Changer la règle de ", before, before != after ? after : "Mêmes cœurs, autre launcher : " + (rule.LauncherPath ?? rule.LauncherName),
                 rule.Yields ? "Le réglage s'appliquera quand un jeu qui a une règle sera ouvert. À la fermeture du jeu, ce programme retrouvera ses cœurs."
                 : !rule.Protected ? "Le réglage s'appliquera tout de suite."
-                : "Le réglage s'appliquera au prochain lancement du jeu." + (ByLauncher && rule.UsesSteam ? " Tu n'as pas choisi son launcher : ProcessLight le traitera comme un jeu lancé par Steam." : ""),
+                : "Le réglage s'appliquera au prochain lancement du jeu." + (ByLauncher && rule.UsesSteam ? " Vous n'avez pas choisi son launcher : ProcessLight le traitera comme un jeu lancé par Steam." : ""),
                 old == null ? "Ajouter la règle" : "Changer la règle");
         }
 
@@ -1051,7 +1051,7 @@ namespace ProcessLight
                 say = SayEmpty;
             }
             string owner = rule.Protected ? rule.LauncherName : rule.Title;
-            if (back.Any(b => b.Result == ApplyResult.Denied)) say("Règle supprimée, mais Windows refuse de rendre ses cœurs à " + owner + ". Ferme-le puis rouvre-le.", true);
+            if (back.Any(b => b.Result == ApplyResult.Denied)) say("Règle supprimée, mais Windows refuse de rendre ses cœurs à " + owner + ". Fermez-le, puis rouvrez-le.", true);
             else if (back.Any(b => b.Unknown)) say("Règle supprimée. Cœurs d'origine inconnus : tous les cœurs sont rendus" + (rule.Protected ? " à " + owner : "") + ".", false);
             else if (back.Count > 0) say("Règle supprimée, cœurs d'origine rendus" + (rule.Protected ? " à " + owner : "") + ".", false);
             else say("Règle supprimée." + Rest(rule), false);
@@ -1095,7 +1095,7 @@ namespace ProcessLight
             }
             if (family == null && engine.IsGameFile(file))
             {
-                Say("Ce fichier est rangé avec tes jeux : ProcessLight ne l'ouvre pas. Choisis plutôt Steam ou le launcher habituel de ce jeu.", true);
+                Say("Ce fichier est rangé avec vos jeux : ProcessLight ne l'ouvre pas. Choisissez plutôt Steam ou le launcher habituel de ce jeu.", true);
                 return;
             }
             // Launcher déjà connu : pas besoin de son chemin, sauf s'il faut un raccourci.
@@ -1111,11 +1111,11 @@ namespace ProcessLight
         private string LauncherOf(Rule rule, bool ask)
         {
             string found = engine.LauncherFile(rule), launcher = found;
-            if (found == null && !ask) Say("ProcessLight n'a pas trouvé " + rule.LauncherName + " sur ce PC. Clique sur " + Proof.Quote(Proof.OpenLocked(rule)) + " pour le lui montrer, une seule fois.", true);
+            if (found == null && !ask) Say("ProcessLight n'a pas trouvé " + rule.LauncherName + " sur ce PC. Cliquez sur " + Proof.Quote(Proof.OpenLocked(rule)) + " pour lui indiquer son emplacement, une seule fois.", true);
             if (found == null && ask) launcher = AskLauncher("ProcessLight n'a pas trouvé " + rule.LauncherName + " : où est-il ?");
             if (launcher == null) return null;
             // Règle importée d'un autre PC, ou launcher déplacé.
-            if (!File.Exists(launcher)) { Say("Launcher introuvable ici : " + launcher + ". Choisis-le avec « Autre… ».", true); return null; }
+            if (!File.Exists(launcher)) { Say("Launcher introuvable ici : " + launcher + ". Choisissez-le avec « Autre… ».", true); return null; }
             if (!rule.Launches(new ProcInfo { Name = Path.GetFileName(launcher), Path = NtPath.Of(Path.GetDirectoryName(launcher)) + Path.GetFileName(launcher) })
                 || (string.IsNullOrEmpty(rule.LauncherPath) && !Catalog.Family(rule.Launcher).Opens(Path.GetFileName(launcher)))) { Say("Ce fichier n'est pas " + rule.LauncherName + ".", true); return null; }
             if (found == null) engine.Files.Note(rule.Launcher, launcher);
@@ -1362,11 +1362,13 @@ namespace ProcessLight
             // Mode supprimé, ou choisi entre-temps ailleurs : il n'y a plus rien à appliquer.
             if (powerPicked != null && (powerPicked.Is(now) || !choices.Any(c => c.Is(powerPicked)))) powerPicked = null;
             PowerChoice shown = powerPicked ?? now;
-            if (!powerChoices.Children.Cast<RadioButton>().Select(b => ((PowerChoice)b.DataContext).Name).SequenceEqual(choices.Select(c => c.Name))) BuildPowerChoices(choices);
+            List<PowerChoice> listed = powerChoices.Children.Cast<RadioButton>().Select(b => (PowerChoice)b.DataContext).ToList();
+            if (listed.Count != choices.Count || listed.Zip(choices, (a, b) => a.Is(b) && a.Name == b.Name).Contains(false)) BuildPowerChoices(choices);
             foreach (RadioButton choice in powerChoices.Children) SetChecked(choice, ((PowerChoice)choice.DataContext).Is(shown));
 
             bool everySource = shown != null && shown.Mode == null;
-            powerNote.Text = !powerModes.HasBattery ? "" : everySource ? "Ce mode vaut sur secteur et sur batterie."
+            powerNote.Text = !powerModes.HasBattery ? "" : shown.IsOwn ? "Profil prévu pour le secteur : sur batterie, Windows garde presque partout ses valeurs par défaut."
+                           : everySource ? "Ce mode vaut sur secteur et sur batterie."
                            : other == null ? "" : "Vaut " + (powerModes.OnBattery ? "sur batterie. Sur secteur" : "sur secteur. Sur batterie") + ", Windows garde " + Proof.Quote(other) + ".";
             powerNote.Visibility = Show(powerNote.Text.Length > 0);
             powerBlocked.Visibility = Show(powerModes.SaverOn && !everySource); // constaté pour les trois modes de Windows 11, pas essayé avec les autres
@@ -1375,7 +1377,7 @@ namespace ProcessLight
             if (powerMessage != null) return;
             powerStatus.Text = powerModes.FileRefusal != null ? "Le mode d'origine noté n'a pas pu être lu : " + powerModes.FileRefusal
                              : powerPicked != null ? "Choix non appliqué"
-                             : origin != null ? "Mode d'origine : " + origin : "ProcessLight n'a rien changé";
+                             : origin != null ? "Mode d'origine : " + origin + (powerModes.Installed ? ". Le remettre retire aussi " + Proof.Quote(PowerModes.OwnName) + " de Windows." : "") : "ProcessLight n'a rien changé";
             Tint(powerStatus, powerModes.FileRefusal != null ? "Bad" : "Muted");
         }
 
@@ -1447,7 +1449,7 @@ namespace ProcessLight
                 return;
             }
             navUpdate.ToolTip = "Version " + release.Name;
-            updateVersions.Text = "Version " + release.Name + "  ·  Tu as la " + updater.Current;
+            updateVersions.Text = "Version " + release.Name + "  ·  Version installée : " + updater.Current;
             updateNotes.Text = release.Notes.Length > 0 ? release.Notes : "Rien n'est précisé pour cette version.";
             installUpdate.IsEnabled = !installingUpdate;
         }
@@ -1461,8 +1463,8 @@ namespace ProcessLight
             string problem = await TryLater("la mise à jour", delegate
             {
                 try { updater.Install(release); }
-                catch (System.Net.WebException) { throw new IOException("GitHub est injoignable. Réessaie."); }
-                catch (UnauthorizedAccessException) { throw new IOException("Windows refuse de modifier le dossier de ProcessLight. Déplace le programme ailleurs, par exemple sur le Bureau."); }
+                catch (System.Net.WebException) { throw new IOException("GitHub est injoignable. Réessayez."); }
+                catch (UnauthorizedAccessException) { throw new IOException("Windows refuse de modifier le dossier de ProcessLight. Déplacez le programme ailleurs, par exemple sur le Bureau."); }
             });
             installingUpdate = false;
             ShowUpdate();
@@ -1552,7 +1554,7 @@ namespace ProcessLight
             Find<ScrollViewer>("ResetScroll").ScrollToTop();
             resetConfirm.Visibility = Visibility.Collapsed;
             SayReset("", false);
-            SayExport("Tu pourras les remettre plus tard avec « Importer… ».", false);
+            SayExport("Vous pourrez les remettre plus tard avec « Importer… ».", false);
             ShowReset();
         }
 
@@ -1582,21 +1584,21 @@ namespace ProcessLight
             if (resetAsked != reset.Asked) ShowAutoStart(null); // terminé pendant qu'on regardait ailleurs : l'interrupteur a changé
             resetAsked = reset.Asked;
             openReset.Content = reset.Asked ? "Voir ce qui reste" : "Tout remettre comme avant…";
-            resetNote.Text = reset.Asked ? "Commencé, mais pas encore terminé." : "Supprime tes règles et annule ce que ProcessLight a réglé dans Steam et dans Windows. À faire avant de supprimer ProcessLight.";
+            resetNote.Text = reset.Asked ? "Commencé, mais pas encore terminé." : "Supprime vos règles et annule ce que ProcessLight a réglé dans Steam et dans Windows. À faire avant de supprimer ProcessLight.";
             if (resetPane.Visibility != Visibility.Visible || settingsPane.Visibility != Visibility.Visible) return;
 
             List<ResetStep> steps = reset.Look(entries);
             int left = steps.Count(s => !s.Settled);
             bool asked = reset.Asked;
-            resetLead.Text = !asked && left > 0 ? "Voici ce qui va changer. Rien n'est fait avant que tu confirmes."
-                           : asked ? "Il reste " + Count(left, "étape", "étapes") + ". ProcessLight termine tout seul tant qu'il est ouvert, et reprend là où il en était si tu le rouvres."
+            resetLead.Text = !asked && left > 0 ? "Voici ce qui va changer. Rien n'est fait avant votre confirmation."
+                           : asked ? "Il reste " + Count(left, "étape", "étapes") + ". ProcessLight termine automatiquement tant qu'il est ouvert, et reprend là où il en était à sa réouverture."
                            : reset.Finished ? "C'est terminé." : "ProcessLight ne modifie rien en ce moment.";
             resetExportCard.Visibility = Show(!asked && left > 0 && store.All().Count > 0);
             resetSteamCard.Visibility = Show(reset.WaitsForSteam || (asked && restarting));
             resetSteam.IsEnabled = !restarting;
             // La seule condition : plus rien de ce que ProcessLight a réglé ne dépend de lui, d'après ce qui vient d'être relu.
             resetDoneCard.Visibility = Show(left == 0);
-            if (left == 0) resetDoneText.Text = "Quitte-le d'abord, puis supprime :\n" + string.Join("\n", OwnFiles());
+            if (left == 0) resetDoneText.Text = "Quittez-le d'abord, puis supprimez :\n" + string.Join("\n", OwnFiles());
             resetBack.Content = asked || left == 0 ? "Retour" : "Annuler";
             if (!asked && left > 0) resetConfirm.Visibility = Visibility.Visible;
             else if (resetConfirm.Visibility == Visibility.Visible) resetConfirm.Visibility = Visibility.Hidden; // sa place reste vide : un double-clic ne doit rien déclencher d'autre

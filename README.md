@@ -129,6 +129,9 @@ Dans la barre de gauche, **Ce PC** affiche le nom du processeur, son nombre de c
 - Sur un portable, un des trois modes de Windows 11 ne vaut que pour la source du moment : choisi sur secteur, il ne change rien sur batterie. Un autre mode de gestion vaut pour les deux.
 - ProcessLight montre ce qui est **choisi** dans Windows, qui peut s'en écarter un moment. Le cas le plus courant est l'économiseur d'énergie : tant qu'il est activé, Windows n'applique pas le mode choisi, même sur secteur. La page le signale alors. ProcessLight ne le désactive pas à ta place.
 - Le choix reste dans Windows quand ProcessLight est fermé. Changé ailleurs, il est simplement relu : ProcessLight ne le remet pas de force.
+- **ProcessLight PowerPlan** est un profil orienté performances, livré avec ProcessLight (`src\ProcessLight.pow`). Il n'est ajouté à Windows que si tu le choisis, et **Remettre l'origine** ou **Tout remettre comme avant** l'en retire. Si tu l'avais déjà ajouté toi-même, ProcessLight utilise le tien et ne le retire pas.
+  - Sur secteur, il garde le processeur à pleine vitesse, n'éteint plus l'écran ni l'USB, et le bouton d'alimentation arrête le PC. Il consomme et chauffe davantage.
+  - Sur batterie, Windows garde presque partout ses valeurs par défaut.
 - Aucun gain de FPS n'est promis : compare avec et sans.
 
 ## Processus : ce que consomme chaque programme
@@ -199,7 +202,7 @@ gh attestation verify ProcessLight.exe --repo LoicMo43/ProcessLight
 - Aucun pilote, aucune injection, aucun overlay, rien de caché.
 - Sur internet, il lit seulement la dernière version publiée sur GitHub. Il n'envoie rien sur ton PC, tes jeux ou tes règles.
 - Dans Steam, ProcessLight ne modifie que les options de lancement des jeux qui ont une règle, et seulement quand Steam est fermé. Avant chaque modification, il copie le fichier dans `%APPDATA%\ProcessLight\sauvegarde-steam`.
-- Dans Windows, ProcessLight ne modifie que trois réglages : son démarrage avec Windows, avec le bouton de **Réglages**, le mode d'alimentation, avec les boutons de **Ce PC**, et les threads courts, seulement quand tu cliques sur **Appliquer** ou **Remettre l'origine**, que tu utilises ses raccourcis ou que tu remets tout comme avant.
+- Dans Windows, ProcessLight ne modifie que trois réglages : son démarrage avec Windows, avec le bouton de **Réglages**, le mode d'alimentation, avec les boutons de **Ce PC**, qui ajoutent aussi son profil si tu le choisis, et les threads courts, seulement quand tu cliques sur **Appliquer** ou **Remettre l'origine**, que tu utilises ses raccourcis ou que tu remets tout comme avant.
 - Un seul fichier du code ouvre d'autres programmes, `src\Affinity.cs`, et il refuse les anticheats connus et tout programme reconnu comme un jeu, même si sa règle dit « Appli ».
 - Le verrou, si tu l'actives, démarre le jeu à la place de Steam, ou le launcher à la place de son icône habituelle, et n'agit que sur lui-même. Il n'ouvre ni ne modifie le jeu ensuite. Pour un launcher, ProcessLight garde seulement le droit de lire la liste des programmes du groupe.
 - Un anticheat peut toujours voir que le jeu tourne sur moins de cœurs. Aucun éditeur d'anticheat ne garantit officiellement que c'est accepté.
@@ -259,7 +262,7 @@ Et un réglage bien appliqué n'est pas forcément un gain : compare les FPS et 
 
 ## Quand quelque chose ne marche pas
 
-- Si ProcessLight n'arrive pas à lire ou à écrire un fichier, il continue avec le reste. La raison est affichée dans **Réglages**, sous « Ce qui ne marche pas », et disparaît dès que c'est réglé.
+- Si ProcessLight n'arrive pas à lire ou à écrire un fichier, il continue avec le reste. La raison est affichée dans **Réglages**, sous « Problèmes détectés », et disparaît dès que c'est réglé.
 - Une erreur imprévue est aussi notée dans `journal.txt`, avec les détails qui permettent de la corriger. Ce fichier reste sur ton PC et ne dépasse pas 200 Ko.
 
 ProcessLight range tout dans `%APPDATA%\ProcessLight` :
@@ -284,7 +287,7 @@ ProcessLight range tout dans `%APPDATA%\ProcessLight` :
 1. La page montre ce qui va changer, et propose d'exporter tes règles. Rien n'est fait avant que tu confirmes.
 2. ProcessLight supprime tes règles et rend leurs cœurs aux programmes ouverts. Il remet les threads courts et le mode d'alimentation d'origine, coupe Alt+V et Alt+X, supprime les raccourcis qu'il a créés sur le Bureau, et retire sa ligne des options de lancement Steam. Il désactive le démarrage avec Windows en dernier.
 3. Si Steam est ouvert, clique sur **Redémarrer Steam maintenant**, ou ferme-le quand tu veux : ProcessLight termine à ce moment-là, même s'il a été relancé entre-temps. D'ici là, tes jeux démarrent avec tous leurs cœurs.
-4. Quand plus rien ne dépend de lui, la page annonce « Tu peux supprimer ProcessLight » et donne les emplacements à supprimer.
+4. Quand plus rien ne dépend de lui, la page annonce « Vous pouvez supprimer ProcessLight » et donne les emplacements à supprimer.
 
 - Un jeu protégé déjà ouvert garde ses cœurs jusqu'à sa fermeture, car ProcessLight ne l'ouvre pas. Un launcher verrouillé aussi, avec tout ce qu'il a ouvert, car un verrou ne se retire pas : la page te demande de le fermer.
 - ProcessLight ne sait pas modifier une ligne que tu as changée toi-même, ni un jeu que tu as ajouté à Steam à la main. La page les cite et explique quoi effacer.
@@ -346,6 +349,7 @@ Le script utilise le compilateur C# livré avec Windows (C# 5, .NET Framework 4.
 | `src\Processor.cs` | nom du processeur |
 | `src\PowerModes.cs` | mode d'alimentation : liste, choix, retour à l'origine |
 | `src\PowerPlan.cs` | seul endroit qui modifie l'alimentation de Windows |
+| `src\ProcessLight.pow` | le profil d'alimentation « ProcessLight PowerPlan » |
 | `src\Hotkeys.cs` | Alt+V et Alt+X |
 | `src\Updater.cs` | mises à jour, seul endroit qui va sur internet |
 | `src\Disk.cs` | lit et écrit les petits fichiers, jamais à moitié |

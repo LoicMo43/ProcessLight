@@ -60,7 +60,7 @@ if (@($version).Count -ne 2) { throw 'Le numéro de version est introuvable dans
 if ($LASTEXITCODE -ne 0) { throw 'La compilation du verrou a échoué.' }
 
 $common = @('/nologo', '/noconfig', '/platform:x64', '/optimize+', '/warnaserror+', '/codepage:65001',
-            "/resource:$root\src\MainWindow.xaml,MainWindow.xaml", "/resource:$ico,processlight.ico", "/resource:$lock,ProcessLight.Verrou.exe") + $refs
+            "/resource:$root\src\MainWindow.xaml,MainWindow.xaml", "/resource:$ico,processlight.ico", "/resource:$lock,ProcessLight.Verrou.exe", "/resource:$root\src\ProcessLight.pow,ProcessLight.pow") + $refs
 $src = @((Get-ChildItem "$root\src\*.cs").FullName)
 
 & "$fw\csc.exe" @common /target:winexe "/win32icon:$ico" "/win32manifest:$root\src\app.manifest" "/out:$obj\ProcessLight.exe" @src

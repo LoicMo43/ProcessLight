@@ -215,7 +215,7 @@ namespace ProcessLight
             if (power.State == ResetState.Nothing && powerModes.Lost)
             {
                 power.State = ResetState.Lost;
-                power.Text = "Le mode d'origine noté était illisible : ProcessLight ne sait plus lequel remettre. Choisis-le dans « Ce PC ».";
+                power.Text = "Le mode d'origine noté était illisible : ProcessLight ne sait plus lequel remettre. Choisissez-le dans « Ce PC ».";
             }
             var steps = new List<ResetStep> { rules, Step(Launch, "Steam", SteamPlan, SteamLeft), threads };
             if (power.State != ResetState.Nothing) steps.Add(power); // seulement si ProcessLight l'a changé
@@ -272,7 +272,7 @@ namespace ProcessLight
 
         private static string HeldText(List<string> held)
         {
-            return Names(held) + (held.Count == 1 ? " garde encore les cœurs de sa règle. Ferme-le, puis rouvre-le." : " gardent encore les cœurs de leur règle. Ferme-les, puis rouvre-les.");
+            return Names(held) + (held.Count == 1 ? " garde encore les cœurs de sa règle. Fermez-le, puis rouvrez-le." : " gardent encore les cœurs de leur règle. Fermez-les, puis rouvrez-les.");
         }
 
         private void DeleteRules()
@@ -328,13 +328,13 @@ namespace ProcessLight
 
         private static string SteamText(List<string> games, List<string> byHand = null)
         {
-            string cleaned = games.Count == 0 ? null : "Ligne de ProcessLight retirée des options de lancement pour " + Names(games) + ". Tes autres options restent.", rest = ByHandText(byHand ?? new List<string>());
+            string cleaned = games.Count == 0 ? null : "Ligne de ProcessLight retirée des options de lancement pour " + Names(games) + ". Vos autres options sont conservées.", rest = ByHandText(byHand ?? new List<string>());
             return cleaned != null && rest != null ? cleaned + " " + rest : cleaned ?? rest;
         }
 
         private static string ByHandText(List<string> games)
         {
-            return games.Count == 0 ? null : "À faire à la main dans Steam pour " + Names(games) + " : clic droit, Propriétés, Options de lancement, puis efface la ligne de ProcessLight.";
+            return games.Count == 0 ? null : "À faire manuellement dans Steam pour " + Names(games) + " : clic droit, Propriétés, Options de lancement, puis effacez la ligne de ProcessLight.";
         }
 
         /// <summary>Jeux dont ProcessLight ne sait pas retirer la ligne lui-même.</summary>
@@ -383,7 +383,7 @@ namespace ProcessLight
         private string PowerPlan()
         {
             string mode = powerModes.ToRestore;
-            return mode == null ? null : "Mode d'origine remis : " + mode + ".";
+            return mode == null ? null : "Mode d'origine remis : " + mode + "." + (powerModes.Installed ? " " + PowerModes.Removed : "");
         }
 
         private string PowerLeft() { return request.Facts.ContainsKey(Power) && PowerPlan() == null ? null : Ongoing; }
@@ -432,7 +432,7 @@ namespace ProcessLight
                 Request found = Disk.Load<Request>(file, out aside);
                 loaded = true;
                 watch.Signal(Trouble, null);
-                if (aside != null) watch.Journal.Add("La demande « Tout remettre comme avant » était illisible : elle est abandonnée. Refais-la dans Réglages. Le fichier a été mis de côté ici : " + aside);
+                if (aside != null) watch.Journal.Add("La demande « Tout remettre comme avant » était illisible : elle est abandonnée. Refaites-la dans Réglages. Le fichier a été mis de côté ici : " + aside);
                 if (found == null || found.Asked <= 0) return;
                 found.Facts = found.Facts ?? new Dictionary<string, string>();
                 found.OpenGames = found.OpenGames ?? new Dictionary<string, string>();

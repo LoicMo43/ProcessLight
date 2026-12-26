@@ -156,7 +156,7 @@ namespace ProcessLight
             byte[] data = Fetch(release.Address, MaxProgram);
             string hash;
             using (SHA256 sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "");
-            if (!hash.Equals(release.Sha256, StringComparison.OrdinalIgnoreCase)) throw new IOException("le fichier reçu est abîmé. Réessaie.");
+            if (!hash.Equals(release.Sha256, StringComparison.OrdinalIgnoreCase)) throw new IOException("le fichier reçu est abîmé. Réessayez.");
 
             string fresh = program + ".nouveau";
             try
@@ -231,7 +231,7 @@ namespace ProcessLight
                     if (data.Length > max) throw new IOException("le fichier est trop gros.");
                 }
                 // Coupure en route : .NET rend alors ce qu'il a reçu, sans erreur.
-                if (response.ContentLength >= 0 && data.Length != response.ContentLength) throw new IOException("le téléchargement a été coupé. Réessaie.");
+                if (response.ContentLength >= 0 && data.Length != response.ContentLength) throw new IOException("le téléchargement a été coupé. Réessayez.");
                 return data.ToArray();
             }
         }

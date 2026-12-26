@@ -75,7 +75,7 @@ namespace ProcessLight
                 string aside;
                 Saved saved = Disk.Load<Saved>(file, out aside);
                 light = saved != null && saved.Light;
-                if (aside != null) Problem = "Le choix du mode sombre ou clair était illisible : refais-le dans Réglages. Le fichier a été mis de côté ici : " + aside;
+                if (aside != null) Problem = "Le choix du mode sombre ou clair était illisible : refaites-le dans Réglages. Le fichier a été mis de côté ici : " + aside;
             }
             catch (Exception e)
             {

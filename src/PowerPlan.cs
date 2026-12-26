@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -180,6 +182,30 @@ namespace ProcessLight
 
         public void Activate(Guid plan) { Check(PowerSetActiveScheme(IntPtr.Zero, ref plan)); }
 
+        /// <summary>Windows veut un fichier : le profil rangé dans ProcessLight.exe est posé dans le dossier temporaire, le temps de l'ajouter.</summary>
+        public void Import(Guid plan)
+        {
+            if (NameOf(plan) != null) return; // donné une deuxième fois, Windows refuse et efface celui qui était là (constaté en 24H2)
+            string file = Path.Combine(Path.GetTempPath(), "ProcessLight-" + Guid.NewGuid().ToString("N") + ".pow");
+            IntPtr wanted = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Guid)));
+            try
+            {
+                using (Stream profile = Assembly.GetExecutingAssembly().GetManifestResourceStream("ProcessLight.pow"))
+                using (var copy = new FileStream(file, FileMode.CreateNew, FileAccess.Write)) profile.CopyTo(copy);
+                Marshal.StructureToPtr(plan, wanted, false);
+                IntPtr given = wanted; // sans numéro imposé, Windows en inventerait un, et ProcessLight ne reconnaîtrait plus son profil
+                Check(PowerImportPowerScheme(IntPtr.Zero, file, ref given));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(wanted);
+                try { File.Delete(file); }
+                catch (Exception e) { if (!Disk.Refused(e)) throw; } // reste dans le dossier temporaire, sans conséquence
+            }
+        }
+
+        public void Delete(Guid plan) { Check(PowerDeleteScheme(IntPtr.Zero, ref plan)); }
+
         public Guid ModeOf(bool battery)
         {
             Guid mode;
@@ -204,6 +230,8 @@ namespace ProcessLight
 
         [DllImport("powrprof.dll")] private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr plan);
         [DllImport("powrprof.dll")] private static extern uint PowerSetActiveScheme(IntPtr root, ref Guid plan);
+        [DllImport("powrprof.dll", CharSet = CharSet.Unicode)] private static extern uint PowerImportPowerScheme(IntPtr root, string file, ref IntPtr plan);
+        [DllImport("powrprof.dll")] private static extern uint PowerDeleteScheme(IntPtr root, ref Guid plan);
         [DllImport("powrprof.dll")] private static extern uint PowerEnumerate(IntPtr root, IntPtr plan, IntPtr group, uint access, uint index, out Guid found, ref uint size);
         [DllImport("powrprof.dll")] private static extern uint PowerGetUserConfiguredACPowerMode(out Guid mode);
         [DllImport("powrprof.dll")] private static extern uint PowerGetUserConfiguredDCPowerMode(out Guid mode);

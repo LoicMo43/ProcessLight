@@ -402,7 +402,7 @@ namespace ProcessLight
         {
             choose.IsEnabled = Chosen != null;
             UsageReading reading = watch.Usage.Last;
-            note.Text = list.SelectedItem != null && Chosen == null ? "ProcessLight ne règle pas ce programme : il appartient à Windows ou à un anticheat, ou il tourne en dehors de ta session."
+            note.Text = list.SelectedItem != null && Chosen == null ? "ProcessLight ne règle pas ce programme : il fait partie de Windows ou d'un logiciel de protection, ou il s'exécute en dehors de votre session."
                       : "Le disque et le réseau sont ceux de tout le PC : Windows réserve le détail par programme aux administrateurs, et ProcessLight ne demande jamais ces droits."
                       + (reading == null || reading.GpuProblem == null ? "" : " " + reading.GpuProblem + ".");
         }

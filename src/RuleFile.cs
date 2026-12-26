@@ -139,10 +139,10 @@ namespace ProcessLight
                     rule.Threads = here;
                     if (same.Value != before) facts.Add("Adaptée à ce processeur : c'était " + Topology.List(before) + " sur l'autre");
                 }
-                else if (rule.Threads == here) { check = true; warnings.Add("Les cœurs de l'autre processeur sont numérotés autrement : vérifie ceux-ci"); }
+                else if (rule.Threads == here) { check = true; warnings.Add("Les cœurs de l'autre processeur sont numérotés autrement : vérifiez ceux-ci"); }
             }
             bool suspended = store.Outdated(rule);
-            if (suspended) warnings.Add("Suspendue tant que tu ne choisis pas ses cœurs : faite pour " + rule.Threads + " threads, il y en a " + here);
+            if (suspended) warnings.Add("Suspendue tant que ses cœurs ne sont pas choisis : faite pour " + rule.Threads + " threads, il y en a " + here);
             else rule.MaskValue = topology.Clamp(rule.MaskValue);
             rule.CoreLock = rule.Locks && (suspended || rule.MaskValue != topology.All); // gardé seulement là où il a un effet
 
@@ -171,7 +171,7 @@ namespace ProcessLight
         private static string Refusal(Rule rule)
         {
             if (string.IsNullOrWhiteSpace(rule.Exe) || rule.Exe.Length > 128 || rule.Exe.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return "ce n'est pas un nom de programme";
-            if (Catalog.IsUntouchable(rule.Exe)) return "ProcessLight ne touche ni à Windows ni aux anticheats";
+            if (Catalog.IsUntouchable(rule.Exe)) return "les composants de Windows et les logiciels de protection ne peuvent pas être réglés";
             if (Catalog.IsLauncher(rule.Exe) && !Catalog.IsVague(rule.Exe)) return "un launcher se règle par ses jeux";
             if (rule.MaskValue == 0) return "aucun cœur choisi";
             if (!string.IsNullOrEmpty(rule.Launcher) && Catalog.Family(rule.Launcher) == null) return "launcher inconnu";

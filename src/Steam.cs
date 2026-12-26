@@ -158,15 +158,15 @@ namespace ProcessLight
         /// </summary>
         public void RestartAround(Action whileClosed)
         {
-            if (RunningAppId() != 0) throw new IOException("un jeu Steam est encore ouvert. Ferme-le d'abord.");
+            if (RunningAppId() != 0) throw new IOException("un jeu Steam est encore ouvert. Fermez-le d'abord.");
             string exe = Exe;
-            if (exe == null || !File.Exists(exe)) throw new IOException("Steam est introuvable. Ferme-le toi-même, ProcessLight fera le reste.");
+            if (exe == null || !File.Exists(exe)) throw new IOException("Steam est introuvable. Fermez-le vous-même, ProcessLight fera le reste.");
 
             if (IsRunning()) using (Process.Start(new ProcessStartInfo(exe, "-shutdown") { UseShellExecute = false })) { }
             Stopwatch wait = Stopwatch.StartNew();
             while (IsRunning())
             {
-                if (wait.Elapsed.TotalSeconds > 40) throw new IOException("Steam ne s'est pas fermé. Ferme-le toi-même, ProcessLight fera le reste.");
+                if (wait.Elapsed.TotalSeconds > 40) throw new IOException("Steam ne s'est pas fermé. Fermez-le vous-même, ProcessLight fera le reste.");
                 Thread.Sleep(300);
             }
             try { whileClosed(); }
